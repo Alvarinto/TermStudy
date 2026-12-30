@@ -1,0 +1,50 @@
+# Compila tdf (AGPL-3.0) desde el commit fijado y lo publica junto a su código
+# en la release tdf-<versión>. Esa release no se pisa: install.sh fija la suma.
+# ubuntu-22.04: glibc antigua, para que el binario valga en más distribuciones.
+name: tdf
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make pkg-config libfontconfig-dev libfreetype-dev
+
+      # SHA de la rama master a 2026-10-16 (no se usa @master: es móvil).
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: 1.95.0
+
+      - name: Versión de tdf
+        run: echo "TDF_VERSION=$(sed -n 's/^TDF_VERSION=//p' tools/compilar-tdf.sh | tr -d '"')" >> "$GITHUB_ENV"
+
+      - name: Comprobar que la release no existe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "tdf-$TDF_VERSION" >/dev/null 2>&1; then
+            echo "La release tdf-$TDF_VERSION ya existe; no se pisa (cambiaría la suma fijada en install.sh)." >&2
+            exit 1
+          fi
+
+      - name: Compilar tdf
+        run: tools/compilar-tdf.sh
+
+      - name: Crear la release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "tdf-$TDF_VERSION" \
+            "dist/tdf-$TDF_VERSION-x86_64-linux" "dist/tdf-$TDF_VERSION-src.tar.gz" dist/SHA256SUMS \
+            --title "tdf $TDF_VERSION" \
+            --notes "tdf $TDF_VERSION (AGPL-3.0) compilado desde el commit fijado en tools/compilar-tdf.sh. Incluye la fuente completa con dependencias. Suma sha256 en SHA256SUMS."

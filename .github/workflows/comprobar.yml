@@ -1,0 +1,386 @@
+# Comprueba la base con todos los perfiles del repositorio: que cada perfil
+# monta su escenario sin errores, que los scripts ya renderizados son
+# válidos, que el Repaso funciona (sin pantalla) y que la instalación de
+# prueba sale bien en un HOME vacío.
+name: Comprobar
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  perfiles:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Perfiles
+        run: |
+          for p in perfiles/*/; do python3 tools/perfil.py comprobar "$p"; done
+      - name: Sintaxis de lo instalado (perfil de ejemplo)
+        run: |
+          python3 tools/perfil.py preparar perfiles/ejemplo /tmp/escenario
+          bash -n install.sh uninstall.sh
+          for f in /tmp/escenario/bin/* /tmp/escenario/envolturas/* /tmp/escenario/lib/*.sh; do
+            case "$(head -1 "$f")" in
+              *python*) python3 -m py_compile "$f" ;;
+              *bash*|*sh) bash -n "$f" ;;
+            esac
+          done
+          python3 -m py_compile /tmp/escenario/claude/termstudy/*.py
+          bash -n /tmp/escenario/lib/*.sh
+          sh -n /tmp/escenario/desktop/nautilus-preguntar.sh
+      - name: Repaso sin pantalla
+        run: |
+          pip install textual
+          python3 tools/pruebas/repaso.py /tmp/escenario/bin/repasar
+          python3 -I tools/pruebas/repaso-fallos.py /tmp/escenario/bin/repasar
+          python3 -I tools/pruebas/formatos.py /tmp/escenario/bin/repasar
+          python3 -I tools/pruebas/ts-abrir.py /tmp/escenario/bin/ts-abrir
+          python3 -I tools/pruebas/progreso.py /tmp/escenario/bin/repasar
+      - name: Vídeos (montar, rechazos, copias y capturas con el Chrome del runner)
+        run: |
+          # Ubuntu no deja a Chromium crear su zona aislada y se cierra al arrancar.
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          node --check claude/skills/video/motor/motor.js
+          python3 tools/pruebas/video.py
+          HOME="$(mktemp -d)"; export HOME; mkdir -p "$HOME/Estudio"
+          v="$HOME/Estudio/✨ Vídeo - Clics.html"
+          python3 bin/ts-video montar tools/pruebas/video-ejemplo.js "$v"
+          node tools/pruebas/video-clics.mjs "$v" google-chrome
+          python3 -I tools/pruebas/plan-nuevo.py /tmp/escenario/bin/repasar
+      - name: Generadores del perfil a medida (icono, logo, sonidos, muestrario, emojis)
+        run: |
+          d="$(mktemp -d)"
+          python3 tools/icono.py --desde recetas/iconos/brote.toml --nombre prueba --salida "$d" --logo "$d/logo.txt"
+          for l in 512 256 128 64 48 32; do test -s "$d/prueba-$l.png"; done
+          test "$(grep -c . "$d/logo.txt")" = 8
+          for s in campanita gota pajarito xilofono cuenco; do python3 tools/campanita.py --sonido "$s" --salida "$d/$s.wav"; done
+          python3 tools/muestrario.py defectos/temas.toml "$d/muestra.html" recetas/iconos/brote.toml
+          grep -q "data:image/png;base64" "$d/muestra.html"
+          python3 -I tools/pruebas/escenas.py
+          python3 tools/perfil.py emoji 🌱 🍄 🪪
+          if python3 tools/perfil.py emoji ⚠️; then exit 1; fi
+          if python3 tools/perfil.py emoji --asignatura 🏡; then exit 1; fi
+      - name: Imagen de fondo (contraste, ts-tema, apagada igual que antes)
+        run: |
+          python3 tools/perfil.py preparar perfiles/inicial /tmp/escenario-fondo
+          python3 -I tools/pruebas/fondo.py /tmp/escenario-fondo
+          python3 tools/muestrario.py defectos/temas.toml /tmp/fondos.html recetas/fondos/*.toml
+          grep -q "background-image:url(data:image/png;base64" /tmp/fondos.html
+      - name: Recetas del Rincón (arrancan y aguantan en un terminal falso)
+        run: |
+          for r in recetas/rincon/*.py; do
+            python3 -m py_compile "$r"
+            set +e; TERM=xterm-256color script -qec "stty cols 100 rows 30; timeout --foreground -k 2 4 python3 $r" /dev/null </dev/null >/tmp/rincon.log 2>&1; r_=$?; set -e
+            if [ "$r_" != 124 ] || grep -q Traceback /tmp/rincon.log; then cat /tmp/rincon.log; exit 1; fi
+          done
+      - name: Estilo del lector sin «chroma» (glamour hace panic con colores ANSI)
+        run: |
+          for f in config/glow/*.json perfiles/*/config/glow/*.json; do
+            [ -e "$f" ] || continue
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert "chroma" not in d.get("code_block", {}), sys.argv[1]' "$f"
+          done
+
+  instalacion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Poppler opcional y una sola contraseña (con programas falsos)
+        run: bash tools/pruebas/poppler-linux.sh
+      - name: Instalación de prueba en un HOME vacío
+        run: |
+          export HOME="$(mktemp -d)"
+          bash install.sh --prueba --perfil perfiles/inicial </dev/null
+          test -e "$HOME/.local/share/termstudy/datos/perfil-pendiente"
+          T="$HOME/.local/share/termstudy"
+          for b in zellij yazi mado starship ts-estudio ts-tema repasar ts-perfil ts-sistema ts-python ts-progreso; do test -x "$T/bin/$b"; done
+          "$T/bin/zellij" setup --check
+          test -f "$T/base/install.sh"
+          echo "$HOME" > "$RUNNER_TEMP/home"
+      - name: Perfil a medida (lo que hace /construir-estudio) instalado con ts-perfil
+        run: |
+          export HOME="$(cat "$RUNNER_TEMP/home")"
+          T="$HOME/.local/share/termstudy"; export PATH="$T/bin:$PATH"
+          P="$(ts-perfil carpeta)"
+          mkdir -p "$P/fuentes" "$P/bin" "$P/config/zellij" "$P/claude/output-styles"
+          # Lo que apunta /mi-estudio (un emoji estrecho se rechaza sin escribir nada)
+          ! ts-perfil poner estudio.emoji=⚠
+          ts-perfil poner persona.nombre=Lucía persona.trato=femenino "estudio.producto=Estudio de prueba" \
+            estudio.emoji=🍄 "claude.estilo=Tutora de prueba" "panel.mas=esquema, glosario"
+          mkdir -p "$HOME/Estudio/Micología" && echo 🍄 > "$HOME/Estudio/Micología/.emoji"
+          # Lo mecánico: nombre del perfil e icono, guía, Mi Estudio, comandos del día, sonido
+          ts-perfil montar | tee "$RUNNER_TEMP/montar.txt"
+          grep -q '^nombre = "lucia"' "$P/perfil.toml"
+          grep -q '^icono = "lucia"' "$P/perfil.toml"
+          grep -q '^mas = "esquema, glosario, mi-estudio"' "$P/perfil.toml"
+          grep -q '^cd Micología|' "$P/share/comandos-del-dia.txt"
+          test -s "$P/share/campanita.wav"
+          grep -q 'share/datos.txt' "$RUNNER_TEMP/montar.txt"
+          # Lo creativo (lo hace /construir-estudio)
+          sed 's/^defecto = .*/defecto = "otono"/' "$T/base/defectos/temas.toml" > "$P/temas.toml"
+          sed 's/^name: .*/name: Tutora de prueba/' "$T/base/claude/output-styles/estudio.md" > "$P/claude/output-styles/prueba.md"
+          cp "$T/base/recetas/iconos/brote.toml" "$P/fuentes/icono.toml"
+          ts-perfil icono
+          cp "$T/base/recetas/rincon/jardin.py" "$P/bin/ts-rincon-jardin"
+          echo 'pane command="ts-rincon-jardin" name="Jardín"' > "$P/config/zellij/rincon.kdl"
+          echo 'Un jardín: haz clic y sale una seta.' > "$P/share/rincon-ayuda.md"
+          ts-perfil poner "textos.rincon_claude=un jardín con setas" "textos.rincon_ayuda=Un jardín con setas"
+          ts-perfil probar ts-python "$P/bin/ts-rincon-jardin"
+          ts-perfil comprobar
+          TS_PERFIL_PRUEBA=1 ts-perfil instalar </dev/null
+          test "$(cat "$T/datos/tema")" = otono
+          test -e "$T/datos/tour-pendiente" && test ! -e "$T/datos/perfil-pendiente"
+          test -x "$T/bin/ts-rincon-jardin"
+
+  # Modo app (la app de escritorio de Claude): sin terminal; los dos plugins en
+  # el ~/.claude del HOME de prueba (con el Claude Code oficial fijado, que el
+  # runner no trae), ts-app y una desinstalación que deja ~/.claude limpio.
+  instalacion-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalación de prueba para la app en un HOME vacío
+        run: |
+          export HOME="$(mktemp -d)"
+          echo "$HOME" > "$RUNNER_TEMP/home"
+          bash tools/comprobar-huella.sh --superficie app foto "$RUNNER_TEMP/antes.txt"
+          bash install.sh --prueba --superficie app --perfil perfiles/inicial </dev/null
+          T="$HOME/.local/share/termstudy"
+          test "$(cat "$T/datos/superficie")" = app
+          for b in ts-app ts-perfil ts-papelera ts-progreso; do test -x "$T/bin/$b"; done
+          # Nada de la terminal: ni sus programas ni su Claude Code aislado.
+          test ! -e "$T/opt" && test ! -e "$T/config" && test ! -e "$T/claude/settings.json"
+          grep -q '/bin/ts-app abrir$' "$HOME/.local/share/applications/es.termstudy.estudio.desktop"
+          grep -q '/bin/ts-app preguntar %F$' "$HOME/.local/share/kio/servicemenus/termstudy-preguntar-app.desktop"
+          test -d "$T/datos/sesiones" && test -d "$T/datos/adjuntar-app"
+          # Los dos plugins en ~/.claude, activados y leídos de la instalación.
+          python3 -I tools/pruebas/plugins-app.py instalados
+          # Con el perfil por estrenar, el lanzador abre /mi-estudio en una sesión nueva.
+          TS_APP_ABRIR=imprimir "$T/bin/ts-app" abrir | grep -qx "claude://code/new?folder=$HOME/Estudio&q=%2Ftermstudy-estudio%3Ami-estudio"
+          bash tools/comprobar-huella.sh --superficie app foto "$RUNNER_TEMP/despues.txt"
+          bash tools/comprobar-huella.sh --superficie app comparar "$RUNNER_TEMP/antes.txt" "$RUNNER_TEMP/despues.txt"
+      - name: Procesos de repuesto como los de la app (dentro y fuera de ~/Estudio)
+        run: HOME="$(cat "$RUNNER_TEMP/home")" python3 -I tools/pruebas/repuesto-app.py
+      - name: ts-app con un registro de sesiones de prueba
+        run: python3 -I tools/pruebas/ts-app.py
+      - name: Reinstalar (recuerda la app), dejarla y volver
+        run: |
+          export HOME="$(cat "$RUNNER_TEMP/home")"
+          bash install.sh --prueba </dev/null
+          test "$(cat "$HOME/.local/share/termstudy/datos/superficie")" = app
+          python3 -I tools/pruebas/plugins-app.py instalados
+          # Sin la app, sus plugins salen de ~/.claude (y --solo no cambia la superficie guardada).
+          bash install.sh --prueba --superficie terminal --solo mod_app </dev/null
+          python3 -I tools/pruebas/plugins-app.py quitados
+          bash install.sh --prueba --solo mod_app </dev/null
+          python3 -I tools/pruebas/plugins-app.py instalados
+      - name: Desinstalar (sin tocar ~/Estudio y con ~/.claude limpio)
+        run: |
+          export HOME="$(cat "$RUNNER_TEMP/home")"
+          bash uninstall.sh --prueba --si
+          python3 -I tools/pruebas/plugins-app.py quitados
+          test ! -e "$HOME/.local/share/applications/es.termstudy.estudio.desktop"
+          test ! -e "$HOME/.local/share/kio/servicemenus/termstudy-preguntar-app.desktop"
+          test -d "$HOME/Estudio"   # la carpeta se queda (la guía, que es del Estudio, se retira)
+
+  # Windows nativo (sin WSL): la instalación de verdad, por usuario, como la
+  # haría el doble clic en «Instalar TermStudy.cmd»; después, lo que hace
+  # /construir-estudio (ts-perfil instalar) y el desinstalador.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalación en Windows (Windows PowerShell 5.1, como la persona)
+        shell: powershell
+        run: |
+          & .\plataformas\windows\instalar.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Lo instalado está en su sitio y arranca
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $TS = "$HOME\.local\share\termstudy"
+          $PY = "$TS\opt\python\python.exe"
+          foreach ($f in 'opt\rio.exe','opt\zellij.exe','opt\yazi.exe','opt\mado.exe','opt\starship.exe','opt\fd.exe','opt\rg.exe',
+                          'bin\ts-ventana','bin\ts-estudio','bin\ts-claude','bin\repasar','bin\ts-perfil.cmd','bin\ts-progreso.cmd',
+                          'datos\zjstatus.wasm','datos\perfil-pendiente','base\install.sh','claude\settings.json') {
+            if (-not (Test-Path "$TS\$f")) { throw "falta $f" }
+          }
+          if (Test-Path "$TS\bin\ts-contrasena") { throw "se ha instalado un script de bash" }
+          if (-not (Select-String -Quiet '^support_kitty_keyboard_protocol false' "$TS\config\zellij\config.kdl")) { throw "Zellij con el protocolo de kitty" }
+          # Emojis sin color (issue #5): la fuente instalada y Rio mandándole los emojis
+          if (-not (Test-Path "$env:LOCALAPPDATA\Microsoft\Windows\Fonts\NotoEmoji.ttf")) { throw "falta Noto Emoji" }
+          if (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts' -Name 'NotoEmoji (TrueType)' -ErrorAction SilentlyContinue)) { throw "Noto Emoji sin registrar" }
+          & $PY -c "import tomllib; m = tomllib.load(open(r'$TS\config\rio\config.toml', 'rb'))['fonts']['symbol-map']; assert len(m) > 50 and all(x['font-family'] == 'Noto Emoji' for x in m); print(len(m), 'rangos de emoji')"
+          if ($LASTEXITCODE -ne 0) { throw "Rio sin los emojis sin color" }
+          & $PY -c "import tomllib; d = tomllib.load(open(r'$TS\config\rio\config.toml', 'rb')); assert {'key': 'enter', 'with': 'shift', 'esc': chr(27) + chr(13)} in d['bindings']['keys']; print('Shift+Enter ok')"
+          if ($LASTEXITCODE -ne 0) { throw "Rio sin Shift+Enter" }
+          # Desde Git Bash (la herramienta Bash de Claude Code), con el PATH del Estudio
+          $env:PATH = "$TS\bin;$TS\opt;$TS\opt\python;$env:PATH"
+          & "C:\Program Files\Git\bin\bash.exe" -c 'ts-perfil entorno | head -1'
+          if ($LASTEXITCODE -ne 0) { throw "ts-perfil no funciona desde Git Bash" }
+          # Abierto desde una sesión de Claude Code: fuera sus marcas
+          & $PY -c "import os,sys; sys.path.insert(0, r'$TS\lib'); import ts_windows as w; os.environ.update(CLAUDECODE='1', CLAUDE_CODE_CHILD_SESSION='1', CLAUDE_CODE_USE_BEDROCK='1', BUN_INSPECT='ws://x'); w.preparar_entorno(); assert 'CLAUDE_CODE_CHILD_SESSION' not in os.environ and 'CLAUDECODE' not in os.environ and 'BUN_INSPECT' not in os.environ and os.environ['CLAUDE_CODE_USE_BEDROCK'] == '1'; print('entorno limpio')"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Rio en Windows no sabe el modo: carga el tema del modo de ahora.
+          if (-not (Select-String -Quiet '^theme = "estudio-actual"' "$TS\config\rio\config.toml")) { throw "config de Rio sin theme" }
+          foreach ($m in 'actual','claro','oscuro') {
+            if (-not (Select-String -Quiet '^background = "#' "$TS\config\rio\themes\estudio-$m.toml")) { throw "falta el tema $m de Rio" }
+          }
+          & $PY -c "import textual, send2trash, curses, tkinter; print('módulos ok')"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:ZELLIJ_CONFIG_DIR = "$TS\config\zellij"
+          $chequeo = (& "$TS\opt\zellij.exe" setup --check) -join "`n"
+          $chequeo
+          if ($chequeo -match '\[CONFIG FILE\]: Not Found' -or $chequeo -match '\[LAYOUT DIR\]: Not Found') { throw "Zellij no encuentra la config del Estudio" }
+          $layout = (& $PY "$TS\bin\ts-layout").Trim()
+          $kdl = Get-Content $layout -Raw -Encoding UTF8
+          if ($kdl -notmatch 'python\.exe' -or $kdl -notmatch 'ts-shell') { throw "layout sin comandos de Windows" }
+          & $PY "$TS\bin\ts-perfil" entorno
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:PYTHONUTF8 = '1'
+          & $PY -I -X utf8 tools\pruebas\repaso.py "$TS\bin\repasar"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $PY -I -X utf8 tools\perfil.py preparar perfiles\inicial "$env:RUNNER_TEMP\esc-fondo" --plataforma windows
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $PY -I -X utf8 tools\pruebas\fondo.py "$env:RUNNER_TEMP\esc-fondo"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($p in 'repaso-fallos.py','formatos.py','progreso.py') {
+            & $PY -I -X utf8 "tools\pruebas\$p" "$TS\bin\repasar"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          if (-not (Test-Path "$TS\bin\ts-abrir.cmd")) { throw "falta ts-abrir.cmd" }
+          & $PY -I -X utf8 tools\pruebas\ts-abrir.py "$TS\bin\ts-abrir"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\TermStudy.lnk"
+          if (-not (Test-Path $lnk)) { throw "falta el acceso del menú Inicio" }
+          Get-ItemProperty 'HKCU:\Software\Classes\*\shell\TermStudyPreguntar\command' | Out-Null
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TermStudy' | Out-Null
+          $s = Get-Content "$TS\claude\settings.json" -Raw | ConvertFrom-Json
+          if ($s.statusLine.command -notmatch 'python\.exe') { throw "statusLine sin el Python propio" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Zellij\cache\permissions.kdl")) { throw "falta el permiso de zjstatus" }
+          # Sin barras invertidas (en KDL son escapes: Zellij descartaría el archivo y
+          # preguntaría en cada pestaña) y con la ruta tal cual la usa el layout.
+          $perm = Get-Content -Raw "$env:LOCALAPPDATA\Zellij\cache\permissions.kdl"
+          if ($perm.Contains('\')) { throw "permissions.kdl con barras invertidas" }
+          $clave = '"' + ("$TS\datos\zjstatus.wasm" -replace '\\', '/') + '" {'
+          if (-not $perm.Contains($clave)) { throw "permissions.kdl sin la clave $clave" }
+      - name: Montar un vídeo con lo instalado
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $TS = "$HOME\.local\share\termstudy"
+          $env:PYTHONUTF8 = '1'
+          if (-not (Test-Path "$TS\bin\ts-video.cmd")) { throw "falta ts-video.cmd" }
+          $video = "$HOME\Estudio\Pruebas\Vídeos\✨ Vídeo - Prueba.html"
+          & "$TS\opt\python\python.exe" "$TS\bin\ts-video" montar tools\pruebas\video-ejemplo.js $video
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Select-String -Quiet "default-src 'none'" -LiteralPath $video)) { throw "vídeo sin protección" }
+          # Capturas con el Edge o el Chrome del runner: informe y PNG de verdad.
+          $salida = (& "$TS\opt\python\python.exe" "$TS\bin\ts-video" revisar $video) -join "`n"
+          $codigo = $LASTEXITCODE
+          $salida
+          if ($salida -match 'no hay Chromium') { throw "ts-video no encuentra Edge ni Chrome en este runner: no se puede probar revisar" }
+          if ($codigo -ne 0) { throw "ts-video revisar ha fallado ($codigo)" }
+          if ($salida -notmatch 'Capturas \(15\)') { throw "revisar no ha hecho las 15 capturas" }
+          $png = @(Get-ChildItem -Recurse "$TS\cache\videos" -Filter 'cap*.png' | Where-Object { $_.Length -gt 1000 })
+          if ($png.Count -ne 15) { throw "hay $($png.Count) PNG en la caché, no 15" }
+      - name: Poppler (pdftoppm) con el PATH del Estudio
+        shell: pwsh
+        run: |
+          & "$HOME\.local\share\termstudy\opt\python\python.exe" -I -X utf8 tools\pruebas\poppler-windows.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # Sin las comillas dobles dentro de las simples, cmd.exe parte en el «&».
+      - name: ts-abrir desde Windows PowerShell 5.1, con «&» (sin abrir nada)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $abrir = "$HOME\.local\share\termstudy\bin\ts-abrir.cmd"
+          New-Item -ItemType Directory -Force "$HOME\Estudio" | Out-Null
+          Set-Content "$HOME\Estudio\a&echo.COLADO.pdf" 'x'
+          foreach ($d in 'https://example.org/?a=1&echo=2&ver', "$HOME\Estudio\a&echo.COLADO.pdf") {
+            $r = & $abrir --ver ('"' + $d + '"')
+            if ($LASTEXITCODE -ne 0) { throw "ts-abrir ha fallado con $d" }
+            if (($r -join '|') -ne $d) { throw "no llega entero: $($r -join '|')" }
+          }
+      - name: ts-abrir desde pwsh, con «&» (sin abrir nada)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $abrir = "$HOME\.local\share\termstudy\bin\ts-abrir.cmd"
+          foreach ($d in 'https://example.org/?a=1&echo=2&ver', "$HOME\Estudio\a&echo.COLADO.pdf") {
+            $r = & $abrir --ver ('"' + $d + '"')
+            if ($LASTEXITCODE -ne 0) { throw "ts-abrir ha fallado con $d" }
+            if (($r -join '|') -ne $d) { throw "no llega entero: $($r -join '|')" }
+          }
+      - name: Perfil a medida en Windows (lo que hace /construir-estudio)
+        shell: pwsh  # lee el script como UTF-8 (PowerShell 5.1, como ANSI)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $TS = "$HOME\.local\share\termstudy"
+          $PY = "$TS\opt\python\python.exe"
+          $env:PYTHONUTF8 = '1'
+          $P = (& $PY "$TS\bin\ts-perfil" carpeta).Trim()
+          New-Item -ItemType Directory -Force "$P\fuentes","$P\bin","$P\config\zellij","$P\claude\output-styles" | Out-Null
+          # Con BOM, como lo guardaría PowerShell; luego, lo que apunta /mi-estudio.
+          @('esquema = 1','[persona]','nombre = "Lucía"','trato = "femenino"') |
+            Set-Content "$P\perfil.toml" -Encoding utf8BOM
+          & $PY "$TS\bin\ts-perfil" poner estudio.emoji=⚠
+          if ($LASTEXITCODE -eq 0) { throw "ha aceptado un emoji estrecho" }
+          & $PY "$TS\bin\ts-perfil" poner "estudio.producto=Estudio de prueba" estudio.emoji=🍄 `
+            "claude.estilo=Tutora de prueba" "panel.mas=esquema, glosario"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory -Force "$HOME\Estudio\Micología" | Out-Null
+          '🍄' | Set-Content "$HOME\Estudio\Micología\.emoji" -Encoding utf8BOM
+          & $PY "$TS\bin\ts-perfil" montar
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Select-String -Quiet '^icono = "lucia"' "$P\perfil.toml")) { throw "montar no ha puesto el icono" }
+          if (-not (Select-String -Quiet '^mas = "esquema, glosario, mi-estudio"' "$P\perfil.toml")) { throw "falta mi-estudio" }
+          if (-not (Select-String -Quiet 'Micolog' "$P\share\comandos-del-dia.txt")) { throw "comandos del día sin su asignatura" }
+          if (-not (Test-Path "$P\share\campanita.wav")) { throw "falta el sonido" }
+          (Get-Content "$TS\base\defectos\temas.toml" -Encoding UTF8) -replace '^defecto = .*','defecto = "otono"' |
+            Set-Content "$P\temas.toml" -Encoding utf8BOM
+          (Get-Content "$TS\base\claude\output-styles\estudio.md" -Encoding UTF8) -replace '^name: .*','name: Tutora de prueba' |
+            Set-Content "$P\claude\output-styles\prueba.md" -Encoding utf8NoBOM
+          Copy-Item "$TS\base\recetas\iconos\brote.toml" "$P\fuentes\icono.toml"
+          & $PY "$TS\bin\ts-perfil" icono
+          Copy-Item "$TS\base\recetas\rincon\jardin.py" "$P\bin\ts-rincon-jardin"
+          'pane command="ts-rincon-jardin" name="Jardín"' | Set-Content "$P\config\zellij\rincon.kdl" -Encoding utf8BOM
+          'Un jardín: haz clic y sale una seta.' | Set-Content "$P\share\rincon-ayuda.md" -Encoding utf8BOM
+          & $PY "$TS\bin\ts-perfil" poner "textos.rincon_claude=un jardín con setas" "textos.rincon_ayuda=Un jardín con setas"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $PY "$TS\bin\ts-perfil" probar ts-python "$P\bin\ts-rincon-jardin"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $PY "$TS\bin\ts-perfil" comprobar
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Como desde una sesión de Claude Code con su inspector de Bun en el 9226:
+          # los «claude» del instalador no deben heredarlo (salían con EADDRINUSE).
+          $ocupado = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 9226)
+          $ocupado.Start()
+          $env:BUN_INSPECT = 'ws://127.0.0.1:9226/'
+          & $PY "$TS\bin\ts-perfil" instalar
+          $r = $LASTEXITCODE
+          $ocupado.Stop(); Remove-Item Env:BUN_INSPECT
+          if ($r -ne 0) { Get-Content "$TS\cache\instalar-perfil.log" -Tail 40; exit 1 }
+          if ((Get-Content "$TS\datos\tema").Trim() -ne 'otono') { throw "no se ha estrenado el tema" }
+          if (-not (Test-Path "$TS\datos\tour-pendiente")) { throw "falta tour-pendiente" }
+          if (Test-Path "$TS\datos\perfil-pendiente") { throw "sigue perfil-pendiente" }
+          if (-not (Test-Path "$TS\bin\ts-rincon-jardin")) { throw "falta el Rincón" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Estudio de prueba.lnk")) { throw "falta el acceso nuevo" }
+      - name: Desinstalar (sin tocar ~/Estudio)
+        shell: powershell
+        run: |
+          $TS = "$HOME\.local\share\termstudy"
+          & ".\Desinstalar TermStudy.cmd" --si
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Sigue una copia temporal (el Python del Estudio no se puede borrar
+          # mientras se usa); el manifiesto es lo último que quita.
+          for ($i = 0; $i -lt 90 -and (Test-Path "$TS\datos\manifiesto.txt"); $i++) { Start-Sleep 1 }
+          Start-Sleep 2
+          if (Test-Path "$TS\opt") { Get-ChildItem -Recurse "$TS\opt" | Select-Object -First 10 FullName; throw "no se han quitado los programas" }
+          if (Test-Path "$TS\opt\poppler") { throw "no se ha quitado Poppler" }
+          if (-not (Test-Path "$HOME\Estudio")) { throw "¡se ha tocado ~/Estudio!" }
+          if (Test-Path 'HKCU:\Software\Classes\*\shell\TermStudyPreguntar') { throw "sigue el menú contextual" }

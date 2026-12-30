@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Crea una asignatura: su carpeta en ~/Estudio y su pestaña en el Estudio,
+# donde Claude empieza preparando su CLAUDE.md (/nueva-asignatura).
+#   ts-nueva-asignatura "Genética"
+# Sin nombre, lo pregunta con una ventanita (ts-dialogo).
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+# Desde la carpeta personal: la de trabajo puede ser una asignatura borrada.
+cd "$HOME" || exit 1
+
+nombre="${1:-}"
+if [[ -z "$nombre" ]]; then
+    nombre="$(ts-dialogo texto "Nueva asignatura" \
+        "¿Cómo se llama la asignatura? @ESTUDIO_EMOJI@")" || exit 1
+fi
+# Sin barras ni espacios sobrantes; nada de nombres vacíos u ocultos.
+nombre="$(printf '%s' "$nombre" | tr -d '/\\' | sed 's/^[[:space:].]*//; s/[[:space:]]*$//')"
+[[ -n "$nombre" ]] || exit 1
+
+carpeta="$HOME/Estudio/$nombre"
+pestana="$(ts-layout --pestana "$carpeta")"
+
+# Si se había quitado conservando la carpeta, vuelve a tener pestaña.
+OCULTAS="$TS/datos/asignaturas-ocultas.txt"
+if [[ -f "$OCULTAS" ]]; then
+    grep -vxF "$nombre" "$OCULTAS" > "$OCULTAS.tmp"; mv "$OCULTAS.tmp" "$OCULTAS"
+fi
+
+tiene_pestana=0
+zellij action query-tab-names 2>/dev/null | sed 's/ [⏳✅]$//' | grep -qxF "$pestana" && tiene_pestana=1
+
+if [[ -d "$carpeta" && $tiene_pestana == 1 ]]; then
+    zellij action go-to-tab-name "$(zellij action query-tab-names | grep -F "$pestana" | head -1)" >/dev/null 2>&1
+    echo "$nombre"
+    exit 0
+fi
+
+mkdir -p "$carpeta"
+if [[ $tiene_pestana == 1 ]]; then
+    # Su pestaña era de una carpeta que se borró: mejor montar todo de nuevo.
+    echo "$nombre"
+    ts-reiniciar
+    exit 0
+fi
+layout="$(ts-layout --una "$nombre")" || exit 1
+zellij action new-tab --layout "$layout" --name "$pestana" --cwd "$carpeta" >/dev/null 2>&1
+echo "$nombre"

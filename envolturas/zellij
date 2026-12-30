@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# TermStudy · zellij con su propia configuración y sus sesiones aparte
+# (no se mezclan con las del usuario ni tocan ~/.config/zellij o ~/.cache).
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+export ZELLIJ_CONFIG_DIR="$TS/config/zellij"
+export ZELLIJ_SOCKET_DIR="${XDG_RUNTIME_DIR:-/tmp/termstudy-$UID}/termstudy-zellij"
+export XDG_CACHE_HOME="$TS/cache"
+exec "$TS/opt/zellij" "$@"

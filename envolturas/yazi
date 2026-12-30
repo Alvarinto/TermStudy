@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# TermStudy · yazi con la configuración del Estudio (no la de ~/.config/yazi).
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+export YAZI_CONFIG_HOME="$TS/config/yazi"
+export XDG_STATE_HOME="$TS/estado"
+exec "$TS/opt/yazi" "$@"

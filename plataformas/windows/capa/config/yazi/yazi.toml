@@ -1,0 +1,28 @@
+# TermStudy · yazi en Windows (explorador de la pestaña 📚 Apuntes)
+# Los programas del Estudio se lanzan por sus atajos .cmd de bin/ (en el PATH).
+# Las reglas van por extensión: en Windows no hay `file` para saber el tipo.
+
+[mgr]
+# Carpeta anterior + lista; sin vista previa (el lector está a la derecha).
+ratio = [1, 4, 0]
+sort_by = "natural"
+sort_dir_first = true
+show_hidden = false
+mouse_events = ["click", "scroll"]
+
+[opener]
+leer       = [{ run = "ts-leer %s",           orphan = true, desc = "📖 Leer en Apuntes",          for = "windows" }]
+pdf        = [{ run = "ts-pdf %s",            orphan = true, desc = "📄 Abrir el PDF",             for = "windows" }]
+abrir      = [{ run = 'start "" %s1',         orphan = true, desc = "🖼 Abrir con su programa",    for = "windows" }]
+preguntar  = [{ run = "ts-preguntar %s",      orphan = true, desc = "@ESTUDIO_EMOJI@ Preguntar a Claude", for = "windows" }]
+explorador = [{ run = "explorer /select,%s1", orphan = true, desc = "📂 Mostrar en el Explorador", for = "windows" }]
+
+[open]
+# El primero de cada lista es lo que hace el doble clic; el clic derecho
+# enseña todas las opciones.
+prepend_rules = [
+	{ url = "*.md",  use = ["leer", "preguntar", "abrir", "explorador"] },
+	{ url = "*.pdf", use = ["pdf", "preguntar", "explorador"] },
+	{ url = "*.PDF", use = ["pdf", "preguntar", "explorador"] },
+	{ url = "*",     use = ["abrir", "preguntar", "explorador"] },
+]

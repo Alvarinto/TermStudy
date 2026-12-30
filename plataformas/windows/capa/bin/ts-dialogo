@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Ventanitas del Estudio en Windows (tkinter: el selector de archivos es el
+nativo de Windows). Mismas órdenes y códigos que en Linux:
+  ts-dialogo si-no TITULO TEXTO SI NO                → 0 sí · 1 no
+  ts-dialogo si-no-cancelar TITULO TEXTO SI NO CANC  → 0 sí · 1 no · 2 cancelar
+  ts-dialogo texto TITULO PREGUNTA                   → escribe la respuesta
+  ts-dialogo archivos TITULO CARPETA                 → una ruta por línea
+  ts-dialogo contrasena TITULO TEXTO                 → escribe la contraseña"""
+
+import sys
+
+
+def raiz():
+    import tkinter as tk
+    r = tk.Tk()
+    r.withdraw()
+    r.attributes("-topmost", True)
+    return r
+
+
+def botones(titulo: str, texto: str, etiquetas: list[str]) -> int:
+    """Una ventanita con sus propios botones; devuelve el índice pulsado (o el
+    último, que es «cancelar», si se cierra con la X)."""
+    import tkinter as tk
+    r = raiz()
+    v = tk.Toplevel(r)
+    v.title(titulo)
+    v.resizable(False, False)
+    v.attributes("-topmost", True)
+    elegido = [len(etiquetas) - 1]
+    tk.Label(v, text=texto, justify="left", wraplength=460, font=("Segoe UI", 11),
+             padx=22, pady=18).pack(anchor="w")
+    fila = tk.Frame(v, padx=18, pady=14)
+    fila.pack(fill="x")
+    for i in reversed(range(len(etiquetas))):
+        def pulsar(i=i):
+            elegido[0] = i
+            v.destroy()
+        tk.Button(fila, text=etiquetas[i], command=pulsar, font=("Segoe UI", 10),
+                  padx=14, pady=4, default="active" if i == 0 else "normal").pack(side="right", padx=4)
+    v.protocol("WM_DELETE_WINDOW", v.destroy)
+    v.bind("<Return>", lambda _: (elegido.__setitem__(0, 0), v.destroy()))
+    v.bind("<Escape>", lambda _: v.destroy())
+    v.update_idletasks()
+    x = (v.winfo_screenwidth() - v.winfo_width()) // 2
+    y = (v.winfo_screenheight() - v.winfo_height()) // 3
+    v.geometry(f"+{x}+{y}")
+    v.focus_force()
+    r.wait_window(v)
+    r.destroy()
+    return elegido[0]
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    que = args[0] if args else ""
+    titulo = args[1] if len(args) > 1 else ""
+    if que == "si-no" and len(args) >= 5:
+        return 0 if botones(titulo, args[2], [args[3], args[4]]) == 0 else 1
+    if que == "si-no-cancelar" and len(args) >= 6:
+        return botones(titulo, args[2], [args[3], args[4], args[5]])
+    if que in ("texto", "contrasena") and len(args) >= 3:
+        from tkinter import simpledialog
+        r = raiz()
+        respuesta = simpledialog.askstring(titulo, args[2], parent=r,
+                                           show="*" if que == "contrasena" else "")
+        r.destroy()
+        if respuesta is None:
+            return 1
+        print(respuesta)
+        return 0
+    if que == "archivos" and len(args) >= 2:
+        from tkinter import filedialog
+        r = raiz()
+        rutas = filedialog.askopenfilenames(parent=r, title=titulo,
+                                            initialdir=args[2] if len(args) > 2 else None)
+        r.destroy()
+        if not rutas:
+            return 1
+        print("\n".join(rutas))
+        return 0
+    print("Uso: ts-dialogo si-no|si-no-cancelar|texto|archivos|contrasena TITULO …", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

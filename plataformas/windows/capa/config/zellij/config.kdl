@@ -1,0 +1,41 @@
+// ── TermStudy · Zellij (Windows) ───────────────────────────────────────
+// Empieza "bloqueado": todas las teclas van a Claude Code y lo demás se
+// hace con el ratón (pestañas, paneles, scroll). Ctrl+g desbloquea los
+// atajos de Zellij para quien quiera aprenderlos.
+
+theme "termstudy"
+default_mode "locked"
+default_layout "estudio"
+// Paneles nuevos: PowerShell (la pestaña 🐌 Terminal usa ts-shell, con su perfil propio).
+default_shell "powershell.exe"
+
+// Sin el protocolo de teclado de kitty: Rio lo admite, pero en Windows Zellij
+// no entendía lo que le llegaba (Esc salía como «[27u» y no interrumpía a
+// Claude; igual otras combinaciones). Con las teclas de siempre funcionan.
+support_kitty_keyboard_protocol false
+
+// Ratón: clic en pestañas y paneles, rueda para scroll, efectos al pasar.
+mouse_mode true
+advanced_mouse_actions true
+mouse_hover_effects true
+mouse_hover_tips false
+mouse_scroll_resize false
+copy_on_select true
+
+// Marcos redondeados con el título de cada panel.
+pane_frames true
+ui {
+    pane_frames {
+        rounded_corners true
+        hide_session_name true
+    }
+}
+
+// Si se cierra la ventana, la sesión sigue viva y se recupera al volver.
+// Una sesión terminada no se resucita: el lanzador empieza una limpia.
+on_force_close "detach"
+session_serialization false
+
+show_startup_tips false
+show_release_notes false
+web_server false

@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""🔧 Elegir qué botones de skills salen en el panel de Claude (el Gestor).
+
+Cada skill puede ir 👁 a la vista, ➕ dentro de «Más» o 🙈 oculta, y se
+ordenan con ▲ ▼. Se guarda en ~/.local/share/termstudy/datos/panel.json y el
+panel lo recoge solo en unos segundos.
+
+  ts-botones          ventanita para elegir con el ratón
+  ts-botones --abrir  la abre flotando encima de la pestaña actual (botón 🔧)
+  ts-botones --crear "skills" "mas"
+                      crea panel.json con los botones del perfil si no existe
+                      (lo usa el instalador; nunca pisa uno que ya haya)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+TS = Path(os.environ.get("TERMSTUDY") or Path.home() / ".local/share/termstudy")
+DATOS = TS / "datos"
+PANEL = DATOS / "panel.json"
+ETIQUETAS = DATOS / "botones.json"
+SKILLS = TS / "claude/skills"
+PERFIL = DATOS / "perfil.env"
+SITIOS = ("vista", "mas", "oculto")
+# Skills que no son botones del panel.
+NO_BOTON = {"nueva-asignatura", "construir-estudio", "tour"}
+
+
+def partir(lista: str) -> list[tuple[str, str]]:
+    """«resumir, supuesto=🚒 Supuesto» → [(comando, etiqueta propia)]."""
+    salida = []
+    for trozo in lista.split(","):
+        comando, _, etiqueta = (x.strip() for x in trozo.partition("="))
+        if comando:
+            salida.append((comando, etiqueta))
+    return salida
+
+
+def del_perfil(skills: str, mas: str) -> list[dict]:
+    botones = []
+    for sitio, lista in (("vista", skills), ("mas", mas)):
+        for comando, etiqueta in partir(lista):
+            b = {"skill": comando, "sitio": sitio}
+            if etiqueta:
+                b["etiqueta"] = etiqueta
+            botones.append(b)
+    return botones
+
+
+def guardar(entradas: list[dict], perfil: list[dict]) -> None:
+    """Guarda el orden completo y SOLO los sitios que difieren del perfil (así
+    lo que el perfil cambie después sigue llegando a lo que no se tocó).
+    Atómico y con temporal único: el mod nunca lee el archivo a medias y dos
+    ventanas a la vez no se pisan."""
+    del_perfil_sitio = {b["skill"]: b["sitio"] for b in perfil}
+    sitios = {e["skill"]: e["sitio"] for e in entradas
+              if e["sitio"] != del_perfil_sitio.get(e["skill"], "oculto")}
+    datos = {"version": 1, "orden": [e["skill"] for e in entradas], "sitios": sitios}
+    PANEL.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=PANEL.parent, prefix="panel.",
+                                     suffix=".tmp", delete=False) as f:
+        temporal = f.name
+        f.write(json.dumps(datos, ensure_ascii=False, indent=2) + "\n")
+    try:
+        os.replace(temporal, PANEL)
+    except OSError:
+        os.unlink(temporal)
+        raise
+
+
+def leer_json(ruta: Path):
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def partida_del_perfil() -> list[dict]:
+    """Los botones del perfil instalado (perfil.env: P_PANEL_SKILLS / P_PANEL_MAS)."""
+    valores = {}
+    try:
+        for linea in PERFIL.read_text(encoding="utf-8").splitlines():
+            clave, _, valor = linea.partition("=")
+            if clave in ("P_PANEL_SKILLS", "P_PANEL_MAS"):
+                valores[clave] = valor.strip().strip("'")
+    except OSError:
+        pass
+    return del_perfil(valores.get("P_PANEL_SKILLS", ""), valores.get("P_PANEL_MAS", ""))
+
+
+def instaladas() -> list[str]:
+    try:
+        return sorted(d.name for d in SKILLS.iterdir()
+                      if (d / "SKILL.md").is_file() and d.name not in NO_BOTON)
+    except OSError:
+        return []
+
+
+def estado_completo(perfil: list[dict]) -> list[dict]:
+    """Una entrada por skill, en el orden del panel: primero el orden guardado,
+    luego las del perfil que no estaban (al final de su grupo) y luego el resto
+    de las instaladas (ocultas). El sitio es el que la persona cambió o, si no,
+    el del perfil, o «oculto». Incluye las no instaladas (no se pierde la elección)."""
+    datos = leer_json(PANEL)
+    orden: list[str] = []
+    sitios: dict = {}
+    if isinstance(datos, dict):
+        if isinstance(datos.get("orden"), list):
+            orden = [x for x in datos["orden"] if isinstance(x, str) and x]
+            if isinstance(datos.get("sitios"), dict):
+                sitios = datos["sitios"]
+        elif isinstance(datos.get("botones"), list):  # formato anterior
+            for x in datos["botones"]:
+                if isinstance(x, dict) and isinstance(x.get("skill"), str) and x.get("sitio") in SITIOS:
+                    orden.append(x["skill"])
+                    sitios[x["skill"]] = x["sitio"]
+    del_perfil_sitio = {b["skill"]: b["sitio"] for b in perfil}
+    entradas: list[dict] = []
+    vistos: set[str] = set()
+    for skill in orden:
+        if skill in vistos:
+            continue
+        vistos.add(skill)
+        sitio = sitios.get(skill)
+        sitio = sitio if sitio in SITIOS else del_perfil_sitio.get(skill, "oculto")
+        entradas.append({"skill": skill, "sitio": sitio})
+    for b in perfil:
+        if b["skill"] in vistos:
+            continue
+        vistos.add(b["skill"])
+        ultimo = max((i for i, e in enumerate(entradas) if e["sitio"] == b["sitio"]), default=-1)
+        entradas.insert(ultimo + 1 if ultimo >= 0 else len(entradas), {"skill": b["skill"], "sitio": b["sitio"]})
+    for nombre in instaladas():
+        if nombre not in vistos:
+            entradas.append({"skill": nombre, "sitio": "oculto"})
+    return entradas
+
+
+def etiqueta_de(skill: str, propias: dict, tabla: dict) -> str:
+    return propias.get(skill) or tabla.get(skill) or f"/{skill}"
+
+
+def yo() -> list[str]:
+    """Este mismo programa (en Windows, un script que lanza el Python propio)."""
+    ruta = str(Path(sys.argv[0]).resolve())
+    return [sys.executable, ruta] if os.name == "nt" else [ruta]
+
+
+def abrir_flotando() -> int:
+    """La ventanita encima de la pestaña en la que se está."""
+    if not os.environ.get("ZELLIJ") and not os.environ.get("ZELLIJ_SESSION_NAME"):
+        return subprocess.call(yo())
+    return subprocess.call([
+        "zellij", "action", "new-pane", "--floating", "--close-on-exit",
+        "--name", "🔧 Botones del panel", "--width", "68", "--height", "36",
+        "--x", "15%", "--y", "8%", "--"] + yo())
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--abrir":
+        return abrir_flotando()
+    if len(sys.argv) > 1 and sys.argv[1] == "--crear":
+        if not PANEL.exists():
+            perfil = del_perfil(*(sys.argv[2:4] + ["", ""])[:2])
+            guardar([{"skill": b["skill"], "sitio": b["sitio"]} for b in perfil], perfil)
+        return 0
+
+    from textual.app import App, ComposeResult
+    from textual.containers import Horizontal, VerticalScroll
+    from textual.widgets import Button, Static
+
+    tabla = leer_json(ETIQUETAS)
+    tabla = tabla if isinstance(tabla, dict) else {}
+    perfil = partida_del_perfil()
+    propias = {b["skill"]: b["etiqueta"] for b in perfil if b.get("etiqueta")}
+    todas = estado_completo(perfil)
+    hay = set(instaladas())
+    # Se enseñan las instaladas; las demás se conservan al guardar.
+    entradas = [e for e in todas if e["skill"] in hay] if hay else list(todas)
+    NOMBRES = {"vista": "👁 A la vista", "mas": "➕ En «Más»", "oculto": "🙈 Oculto"}
+
+    class Fila(Horizontal):
+        def __init__(self, i: int) -> None:
+            super().__init__(classes="fila")
+            self.i = i
+
+        def compose(self) -> ComposeResult:
+            e = entradas[self.i]
+            yield Static(etiqueta_de(e["skill"], propias, tabla), classes="nombre")
+            yield Button(NOMBRES[e["sitio"]], id=f"s{self.i}", classes="sitio")
+            yield Button("▲", id=f"u{self.i}", classes="mover")
+            yield Button("▼", id=f"d{self.i}", classes="mover")
+
+    class Botones(App):
+        CSS = """
+        Screen { padding: 0 1; }
+        #titulo { margin: 1 0 0 0; text-style: bold; }
+        .tenue { color: $text-muted; }
+        #lista { height: 1fr; margin-top: 1; }
+        .fila { height: 3; }
+        .nombre { width: 1fr; content-align: left middle; height: 3; }
+        .sitio { width: 18; min-width: 18; }
+        .mover { width: 5; min-width: 5; }
+        #pie { height: 3; align: center middle; margin-top: 1; }
+        #pie Button { margin: 0 1; }
+        /* Desactivados: sin mezcla RGB de opacidad (Textual 4) */
+        Button:disabled { background: ansi_default; color: ansi_white; text-style: italic; text-opacity: 100%; opacity: 100%; }
+        /* Botones de color: el texto en el tono del fondo (ANSI 0) se lee sobre cualquier acento */
+        Button.-primary { background: ansi_blue; color: ansi_black; }
+        Button.-primary:hover { background: ansi_bright_blue; color: ansi_black; text-style: bold; }
+        Button.-primary:disabled { background: ansi_blue; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-success { background: ansi_green; color: ansi_black; }
+        Button.-success:hover { background: ansi_bright_green; color: ansi_black; text-style: bold; }
+        Button.-success:disabled { background: ansi_green; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-error { background: ansi_red; color: ansi_black; }
+        Button.-error:hover { background: ansi_bright_red; color: ansi_black; text-style: bold; }
+        Button.-error:disabled { background: ansi_red; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-warning { background: ansi_yellow; color: ansi_black; }
+        Button.-warning:hover { background: ansi_bright_yellow; color: ansi_black; text-style: bold; }
+        Button.-warning:disabled { background: ansi_yellow; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        """
+
+        def __init__(self) -> None:
+            super().__init__(ansi_color=True)
+
+        def compose(self) -> ComposeResult:
+            yield Static("🔧 Botones del panel", id="titulo")
+            yield Static("Elige dónde va cada skill: a la vista, dentro de «➕ Más» o oculta. "
+                         "Pulsa el botón de cada una para cambiarlo y usa ▲ ▼ para el orden.", classes="tenue")
+            with VerticalScroll(id="lista"):
+                for i in range(len(entradas)):
+                    yield Fila(i)
+                if not entradas:
+                    yield Static("No he encontrado skills instaladas.", classes="tenue")
+            with Horizontal(id="pie"):
+                yield Button("✔ Guardar", id="guardar", variant="success")
+                yield Button("✕ Cancelar", id="cancelar")
+
+        def on_mount(self) -> None:
+            # Colores ANSI del terminal: «textual-ansi» en las versiones antiguas de
+            # Textual y «ansi-dark» en las nuevas (la 8). ANSI 0 = fondo.
+            self.theme = next((n for n in ("textual-ansi", "ansi-dark") if n in self.available_themes), self.theme)
+
+        def pintar(self) -> None:
+            for fila in self.query(Fila):
+                e = entradas[fila.i]
+                fila.query_one(".nombre", Static).update(etiqueta_de(e["skill"], propias, tabla))
+                fila.query_one(".sitio", Button).label = NOMBRES[e["sitio"]]
+
+        def on_button_pressed(self, evento: Button.Pressed) -> None:
+            ident = evento.button.id or ""
+            if ident == "cancelar":
+                self.exit()
+            elif ident == "guardar":
+                mostradas = iter(entradas)
+                ids = {id(e) for e in entradas}
+                guardar([next(mostradas) if id(e) in ids else e for e in todas], perfil)
+                self.notify("Guardado: el panel cambia solo en unos segundos 🔧", timeout=4)
+                self.set_timer(1.5, self.exit)
+            elif ident[:1] in "sud" and ident[1:].isdigit():
+                i = int(ident[1:])
+                if ident[0] == "s":
+                    actual = SITIOS.index(entradas[i]["sitio"])
+                    entradas[i]["sitio"] = SITIOS[(actual + 1) % len(SITIOS)]
+                else:
+                    j = i - 1 if ident[0] == "u" else i + 1
+                    if 0 <= j < len(entradas):
+                        entradas[i], entradas[j] = entradas[j], entradas[i]
+                self.pintar()
+
+    Botones().run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

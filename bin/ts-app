@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Lanzador del modo app: abre el Estudio en la app de escritorio de Claude.
+
+Lo llaman el menú de aplicaciones, el clic derecho de Dolphin y Nautilus
+(«Preguntar a Claude») y el Explorador de Windows.
+
+  ts-app abrir [CARPETA]      abre (o retoma) la sesión de esa asignatura
+  ts-app preguntar RUTA…      manda los archivos a la sesión de su asignatura
+
+La sesión de cada asignatura es la que apunta datos/sesiones/<cola>.txt
+(«<id>\t<ms>»: lo escribe el Gestor al empezar cada sesión del Estudio en la
+app y lo renueva cada 15 s). «abrir» la retoma si la app la tiene sin archivar.
+«preguntar» la retoma solo si su Gestor está en marcha (latido reciente): los
+archivos esperan en datos/adjuntar-app/<cola>/<ms>-<pid>.txt (un archivo por
+envío, una ruta por línea, que aparece entero de una vez) y el Gestor de esa
+sesión los pone en el cuadro y lo retira; si no, abre una sesión nueva en su
+carpeta con el texto ya escrito.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+AYUDA = """Uso:
+  ts-app abrir [CARPETA]   Abre el Estudio en la app de Claude (por defecto ~/Estudio).
+  ts-app preguntar RUTA…   Manda los archivos a Claude y abre la asignatura que toca.
+"""
+
+HOME = Path.home()
+TS = Path(os.environ.get("TERMSTUDY") or HOME / ".local/share/termstudy")
+ESTUDIO = HOME / "Estudio"
+PUNTEROS = TS / "datos/sesiones"
+COLAS = TS / "datos/adjuntar-app"
+ID_SESION = re.compile(r"^local_[A-Za-z0-9-]{1,64}$")
+# El Gestor renueva el puntero cada 15 s: con más de esto, no está en marcha.
+LATIDO_MAX_MS = 45_000
+
+
+class Fallo(Exception):
+    pass
+
+
+def absoluta(ruta: str) -> Path:
+    """La ruta tal como llega, absoluta pero sin seguir enlaces (como el Gestor,
+    que mira la carpeta de la sesión por su texto antes que por su ruta real)."""
+    return Path(os.path.abspath(os.path.expanduser(ruta)))
+
+
+def cola_de(ruta: Path) -> str:
+    """Nombre de la cola: la carpeta de la asignatura, o «_general»."""
+    # Por el texto o, si hay enlaces por medio, por la ruta real (como el Gestor).
+    for r, base in ((ruta, ESTUDIO), (ruta.resolve(), ESTUDIO.resolve())):
+        try:
+            partes = r.relative_to(base).parts
+        except ValueError:
+            continue
+        if partes and not partes[0].startswith(".") and (ESTUDIO / partes[0]).is_dir():
+            return partes[0]
+        return "_general"
+    return "_general"
+
+
+def carpeta_de(cola: str) -> Path:
+    return ESTUDIO if cola == "_general" else ESTUDIO / cola
+
+
+def registros() -> list[Path]:
+    """Carpetas donde la app guarda el registro de sus sesiones de Claude Code."""
+    if os.name == "nt":
+        bases = []
+        if os.environ.get("APPDATA"):
+            bases.append(Path(os.environ["APPDATA"]) / "Claude/claude-code-sessions")
+        if os.environ.get("LOCALAPPDATA"):
+            # App instalada como MSIX: la app ve su propio AppData.
+            bases += sorted((Path(os.environ["LOCALAPPDATA"]) / "Packages").glob(
+                "Claude_*/LocalCache/Roaming/Claude/claude-code-sessions"))
+        return bases
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+    return [config / "Claude/claude-code-sessions"]
+
+
+def sesion_viva(sesion: str) -> bool:
+    """¿Está la sesión en el registro de la app y sin archivar?"""
+    for base in registros():
+        for f in base.glob(f"*/*/{sesion}.json"):
+            try:
+                datos = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(datos, dict) and datos.get("isArchived") is False:
+                return True
+    return False
+
+
+def puntero(cola: str) -> tuple[str, int | None]:
+    """La sesión que apunta la cola y su último latido (ms), si se entienden."""
+    try:
+        linea = (PUNTEROS / f"{cola}.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "", None
+    sesion, _, ms = linea.partition("\t")
+    if not ID_SESION.fullmatch(sesion):
+        return "", None
+    return sesion, int(ms) if ms.isdigit() else None
+
+
+def sesion_de(cola: str) -> str | None:
+    """La sesión de la app que apunta la cola, si la app la tiene sin archivar."""
+    sesion, _ = puntero(cola)
+    return sesion if sesion and sesion_viva(sesion) else None
+
+
+def sesion_en_marcha(cola: str) -> str | None:
+    """Como sesion_de, y además con su Gestor latiendo (recogerá la cola)."""
+    sesion, ms = puntero(cola)
+    if not sesion or ms is None or abs(time.time() * 1000 - ms) > LATIDO_MAX_MS:
+        return None
+    return sesion if sesion_viva(sesion) else None
+
+
+def url_nueva(carpeta: Path, texto: str = "") -> str:
+    url = f"claude://code/new?folder={quote(str(carpeta), safe='/')}"
+    return f"{url}&q={quote(texto, safe='')}" if texto else url
+
+
+def url_continuar(sesion: str) -> str:
+    return f"claude://code/continue?session={sesion}"
+
+
+def url_de(carpeta: Path) -> str:
+    if (TS / "datos/perfil-pendiente").exists():
+        # Con el perfil por estrenar, la conversación de /mi-estudio (en
+        # ~/Estudio); solo si no hay, una nueva que la empiece.
+        sesion = sesion_de("_general")
+        return url_continuar(sesion) if sesion else url_nueva(ESTUDIO, "/termstudy-estudio:mi-estudio")
+    cola = cola_de(carpeta)
+    sesion = sesion_de(cola)
+    return url_continuar(sesion) if sesion else url_nueva(carpeta)
+
+
+def texto_adjuntos(rutas: list[Path]) -> str:
+    """El mismo texto que escribe el Gestor en el cuadro (textoAdjuntos)."""
+    def comillas(r: Path) -> str:
+        return '"' + str(r).replace('"', '\\"') + '"'
+    if len(rutas) == 1:
+        return f"Mira este archivo: {comillas(rutas[0])}\n"
+    return "Mira estos archivos:\n" + "\n".join(f"- {comillas(r)}" for r in rutas) + "\n"
+
+
+def abrir_url(url: str) -> None:
+    if os.environ.get("TS_APP_ABRIR") == "imprimir":
+        print(url)
+        return
+    if os.name == "nt":
+        os.startfile(url)  # type: ignore[attr-defined]
+        return
+    for orden in (["xdg-open", url], ["gio", "open", url]):
+        try:
+            subprocess.run(orden, start_new_session=True, check=True, timeout=15,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except subprocess.TimeoutExpired:
+            return  # se ha quedado esperando a la app: ya la está abriendo
+        except (OSError, subprocess.CalledProcessError):
+            continue
+    raise Fallo("No he podido abrir la app de Claude. ¿Está instalada?")
+
+
+def abrir(carpeta: Path) -> None:
+    abrir_url(url_de(carpeta))
+
+
+def notificar(titulo: str, texto: str) -> None:
+    prog = TS / "bin/ts-notificar"
+    if not prog.exists():
+        return
+    orden = [sys.executable, str(prog)] if os.name == "nt" else [str(prog)]
+    try:
+        subprocess.run([*orden, titulo, texto], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def dejar_en_cola(cola: str, rutas: list[Path]) -> None:
+    """Un archivo por envío que aparece entero de una vez (temporal y rename):
+    el Gestor nunca lee uno a medias ni pisa uno que llega mientras tanto."""
+    carpeta = COLAS / cola
+    carpeta.mkdir(parents=True, exist_ok=True)
+    nombre = f"{int(time.time() * 1000)}-{os.getpid()}.txt"
+    temporal = carpeta / f".{nombre}.tmp"
+    temporal.write_text("".join(f"{r}\n" for r in rutas), encoding="utf-8", newline="\n")
+    os.replace(temporal, carpeta / nombre)
+
+
+def preguntar(args: list[str]) -> None:
+    # Un salto de línea en el nombre partiría la lista (y metería texto propio
+    # en el cuadro): esos no se mandan.
+    raros = [a for a in args if "\n" in a or "\r" in a]
+    rutas = [absoluta(a) for a in args if a and a not in raros]
+    if raros:
+        avisar_fallo(f"No puedo mandar {len(raros)} archivo(s) con saltos de línea en el nombre")
+    if not rutas:
+        return
+    cola = cola_de(rutas[0])
+    sesion = sesion_en_marcha(cola)
+    if sesion is None:
+        # Sin un Gestor que recoja la cola, una sesión nueva con el texto ya escrito.
+        abrir_url(url_nueva(carpeta_de(cola), texto_adjuntos(rutas)))
+    else:
+        try:
+            dejar_en_cola(cola, rutas)
+        except OSError as e:
+            raise Fallo(f"No he podido dejar los archivos para Claude: {e.strerror or e}")
+        abrir_url(url_continuar(sesion))
+    notificar("Enviado a Claude",
+              f"{', '.join(r.name for r in rutas)}\nEscribe tu pregunta en la app de Claude.")
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(AYUDA, end="")
+        return 0 if argv else 2
+    try:
+        if argv[0] == "abrir":
+            abrir(absoluta(argv[1]) if len(argv) > 1 else ESTUDIO)
+        elif argv[0] == "preguntar":
+            preguntar(argv[1:])
+        else:
+            raise Fallo(f"No conozco «{argv[0]}». Usa ts-app --help.")
+    except Fallo as e:
+        avisar_fallo(str(e))
+        return 1
+    except OSError as e:
+        avisar_fallo(str(e.strerror or e))
+        return 1
+    return 0
+
+
+def avisar_fallo(texto: str) -> None:
+    """Al terminal y, si no hay (el menú, Dolphin, Nautilus), en un aviso."""
+    print(f"ts-app: {texto}", file=sys.stderr)
+    if not sys.stderr.isatty() and os.environ.get("TS_APP_ABRIR") != "imprimir":
+        notificar("No he podido abrir Claude", texto)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

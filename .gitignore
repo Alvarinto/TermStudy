@@ -1,0 +1,7 @@
+# Binarios: no se suben. El workflow tdf.yml compila tdf y lo publica en su
+# release tdf-<versión>; lo local (dist/) es solo para probar.
+vendor/tdf
+vendor/tdf-src.tar.gz
+__pycache__/
+node_modules/
+dist/

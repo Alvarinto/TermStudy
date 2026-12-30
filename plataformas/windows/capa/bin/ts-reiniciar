@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Reinicia el Estudio (Windows): cierra la sesión entera y la vuelve a abrir
+con las asignaturas que haya ahora en ~/Estudio. Cada Claude retoma su última
+conversación. Se puede llamar desde dentro del Estudio (lo hace el mod): el
+trabajo lo hace un proceso desligado de la sesión (--fuera), porque un hijo
+del Estudio moriría al cerrarse su panel."""
+
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+if sys.argv[1:] == ["--fuera"]:
+    os.chdir(w.HOME)
+    time.sleep(0.8)
+    w.zellij("kill-session", "estudio")
+    time.sleep(0.8)
+    w.zellij("delete-session", "estudio")
+    w.lanzar_aparte([str(w.PYTHON.parent / "pythonw.exe"), str(w.BIN / "ts-ventana")])
+else:
+    w.preparar_entorno()
+    w.lanzar_aparte(w.estudio("ts-reiniciar", "--fuera"))

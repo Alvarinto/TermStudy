@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# TermStudy · Python del Estudio: el del entorno propio (opt/python, con los
+# módulos de PyPI del perfil, [sistema] pip) si existe; si no, el del
+# sistema. Los programas del perfil empiezan por «#!/usr/bin/env ts-python».
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+[[ -x "$TS/opt/python/bin/python" ]] && exec "$TS/opt/python/bin/python" "$@"
+exec python3 "$@"

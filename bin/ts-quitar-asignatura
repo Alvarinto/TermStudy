@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Quita una asignatura del Estudio, preguntando con ventanitas (ts-dialogo):
+#   1. ¿Quitarla?
+#   2. ¿Borrar también su carpeta? → a la Papelera (recuperable)
+#      o conservarla sin pestaña (vuelve con ➕ Asignatura y el mismo nombre).
+# Después reinicia el Estudio entero (no cierra pestañas en caliente: eso
+# llegó a tumbar Zellij). Lo usa el botón 🗑 del Gestor.
+#   ts-quitar-asignatura "Genética"
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+# Desde la carpeta personal: la de trabajo puede ser una asignatura borrada.
+cd "$HOME" || exit 1
+nombre="${1:-}"
+carpeta="$HOME/Estudio/$nombre"
+OCULTAS="$TS/datos/asignaturas-ocultas.txt"
+[[ -n "$nombre" && -d "$carpeta" ]] || exit 1
+
+ts-dialogo si-no "Quitar asignatura" "¿Quitar «$nombre» del Estudio?
+
+El Estudio se cerrará y se abrirá solo, ya sin esta asignatura." "Sí, quitar" "Cancelar" || exit 1
+
+ts-dialogo si-no-cancelar "Quitar asignatura" "¿Borrar también la carpeta «$nombre» con todos sus apuntes?
+
+Irá a la Papelera: se puede recuperar desde el gestor de archivos.
+Si la conservas, seguirá en 📚 Apuntes, solo que sin pestaña." \
+    "Borrar la carpeta" "Conservarla" "Cancelar"
+case $? in
+    0)
+        ts-papelera "$carpeta" || exit 1
+        hecho="«$nombre» quitada y su carpeta enviada a la Papelera"
+        ;;
+    1)
+        mkdir -p "$(dirname "$OCULTAS")"
+        grep -qxF "$nombre" "$OCULTAS" 2>/dev/null || echo "$nombre" >> "$OCULTAS"
+        hecho="«$nombre» quitada; su carpeta sigue en 📚 Apuntes"
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+
+ts-notificar "🚮 Asignatura quitada" "$hecho. Para recuperarla: ➕ Asignatura con el mismo nombre."
+echo "$hecho"
+ts-reiniciar

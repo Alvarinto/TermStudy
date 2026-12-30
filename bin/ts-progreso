@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Cómo va la persona con el Repaso, para que Claude lo sepa.
+
+  ts-progreso              la asignatura de la carpeta actual; en ~/Estudio,
+                           un resumen de todas
+  ts-progreso ASIGNATURA   esa asignatura (da igual mayúsculas y tildes)
+  ts-progreso … --json     lo mismo, completo, en JSON
+
+Solo lee: no crea, no cambia ni migra nada. Las claves, las cajas y las
+casillas son las del Repaso (lib/ts_repaso.py).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import unicodedata
+from pathlib import Path
+
+sys.dont_write_bytecode = True      # ni siquiera un __pycache__
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_repaso as r  # noqa: E402
+
+MAX_LINEAS = 60
+MAX_TEXTO = 90
+
+
+def limpiar(texto) -> str:
+    """El texto sale de archivos de la persona: en una línea y sin caracteres de
+    control (ni los que dan la vuelta al texto)."""
+    salida = []
+    for c in str(texto):
+        categoria = unicodedata.category(c)
+        if c.isspace() or categoria in ("Zl", "Zp"):
+            salida.append(" ")
+        elif categoria not in ("Cc", "Cs") and not ("\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069"):
+            salida.append(c)
+    return " ".join("".join(salida).split())
+
+
+def corto(texto, largo: int = MAX_TEXTO) -> str:
+    t = limpiar(texto)
+    return t if len(t) <= largo else t[:largo - 1].rstrip() + "…"
+
+
+def llano(nombre: str) -> str:
+    """Sin mayúsculas, tildes ni diferencias NFC/NFD."""
+    partes = unicodedata.normalize("NFD", nombre)
+    return "".join(c for c in partes if unicodedata.category(c) != "Mn").casefold().strip()
+
+
+def nfc(nombre: str) -> str:
+    return unicodedata.normalize("NFC", nombre)
+
+
+# ── Leer lo guardado (sin fiarse de su forma) ───────────────────────────
+
+class Avisos(list):
+    def nuevo(self, ruta: Path) -> None:
+        try:
+            nombre = ruta.relative_to(r.ESTUDIO).as_posix()
+        except ValueError:
+            nombre = ruta.name
+        texto = f"No se puede leer «{corto(nombre)}»: se salta."
+        if texto not in self:
+            self.append(texto)
+
+
+def json_de(ruta: Path, avisos: Avisos):
+    """El JSON de `ruta`, o None (con aviso) si no se puede leer."""
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        avisos.nuevo(ruta)
+        return None
+
+
+def datos_de(ruta: Path, avisos: Avisos) -> dict:
+    """Uno de los archivos de progreso; vacío si no existe o no vale."""
+    if not ruta.exists():
+        return {}
+    datos = json_de(ruta, avisos)
+    if isinstance(datos, dict):
+        return datos
+    avisos.nuevo(ruta)
+    return {}
+
+
+def leer_cajas(avisos: Avisos) -> dict:
+    if r.TARJETAS.exists():
+        p = datos_de(r.TARJETAS, avisos)
+    else:
+        try:
+            p = r.progreso_antiguo() or {}
+        except Exception:
+            avisos.nuevo(r.DATOS / "progreso de la versión anterior")
+            p = {}
+    cajas, proximas = p.get("cajas"), p.get("proximas")
+    return {"cajas": {k: v for k, v in (cajas if isinstance(cajas, dict) else {}).items() if isinstance(v, int)},
+            "proximas": {k: v for k, v in (proximas if isinstance(proximas, dict) else {}).items()
+                         if isinstance(v, str)}}
+
+
+def resultados(test: dict, todos: dict, avisos: Avisos) -> list[dict]:
+    if test["clave"] in todos:
+        lista = todos[test["clave"]]
+    else:
+        try:
+            lista = r.resultados_antiguos(test)
+        except Exception:
+            lista = None
+    buenos = [x for x in (lista if isinstance(lista, list) else [])
+              if isinstance(x, dict) and isinstance(x.get("aciertos"), int) and isinstance(x.get("total"), int)]
+    if not isinstance(lista, list) or len(buenos) != len(lista):
+        avisos.nuevo(r.RESULTADOS)
+    return buenos
+
+
+def marcas_al_dia(planes: list[dict], avisos: Avisos) -> dict:
+    """Las casillas como las verá el Repaso al abrirlo (tareas movidas de día o
+    planes con otro título), sin guardar nada."""
+    crudo = datos_de(r.ORGANIZADOR, avisos)
+    todo = {k: [x for x in v if isinstance(x, str)] for k, v in crudo.items() if isinstance(v, list)}
+    registro = datos_de(r.TAREAS, avisos)
+    try:
+        return r.calcular_marcas(planes, registro, todo)[0]
+    except Exception:
+        avisos.nuevo(r.TAREAS)
+        return todo
+
+
+# ── Resumir ─────────────────────────────────────────────────────────────
+
+def resumir_mazo(mazo: dict, progreso: dict) -> dict:
+    cartas = mazo["tarjetas"]
+    claves = [r.clave(t["pregunta"]) for t in cartas]
+    return {
+        "titulo": limpiar(mazo["titulo"]),
+        "total": len(cartas),
+        "sin_estrenar": sum(1 for k in claves if k not in progreso["cajas"]),
+        "aprendidas": r.aprendidas(progreso, mazo),
+        "hoy": sum(1 for t in cartas if r.toca_hoy(progreso, t)),
+        # Caja 0 ya estrenada = la última vez fue «Otra vez».
+        "cuestan": [limpiar(t["pregunta"]) for t, k in zip(cartas, claves) if progreso["cajas"].get(k) == 0],
+    }
+
+
+def resumir_test(test: dict, hechos: list[dict]) -> dict:
+    lista = [{"fecha": limpiar(x.get("fecha") or ""), "aciertos": x["aciertos"], "total": x["total"]}
+             for x in hechos]
+    return {
+        "titulo": limpiar(test["titulo"]),
+        "preguntas": len(test["preguntas"]),
+        "veces": len(lista),
+        "mejor": max(lista, key=lambda x: x["aciertos"] / max(1, x["total"]), default=None),
+        "ultima": lista[-1] if lista else None,
+        "resultados": lista,
+    }
+
+
+def resumir_plan(cosa: dict, tipo: str, todo: dict) -> dict:
+    if tipo == "examen":
+        fecha = cosa["fecha"]
+        tareas = [(dia["fecha"], f"{dia['fecha']}\n{t}", t) for dia in cosa["plan"] for t in dia["tareas"]]
+    else:
+        fecha = cosa["entrega"]
+        tareas = [(s["fecha"], s["texto"], s["texto"]) for s in cosa["subtareas"]]
+    marcas = r.marcadas(cosa, todo)
+    lista = [{"fecha": f.isoformat() if f else None, "texto": limpiar(texto), "hecha": r.clave(k) in marcas}
+             for f, k, texto in tareas]
+    hoy = r.hoy().isoformat()
+    hechas = sum(1 for t in lista if t["hecha"])
+    pasado = fecha is not None and fecha < r.hoy()
+    terminado = tipo == "trabajo" and bool(lista) and hechas == len(lista)
+    # De un examen que ya pasó no queda nada atrasado; de un trabajo sin entregar, sí.
+    cerrado = terminado or (tipo == "examen" and pasado)
+    return {
+        "tipo": tipo,
+        "titulo": limpiar(cosa["titulo"]),
+        "fecha": fecha.isoformat() if fecha else None,
+        "dias": (fecha - r.hoy()).days if fecha else None,
+        "hechas": hechas,
+        "total": len(lista),
+        "terminado": terminado,
+        "atrasadas": [] if cerrado else [t for t in lista
+                                         if t["fecha"] and t["fecha"] < hoy and not t["hecha"]],
+        "hoy": [] if cerrado else [t for t in lista if t["fecha"] == hoy],
+        "tareas": lista,
+    }
+
+
+def esta_cerrado(p: dict) -> bool:
+    return p["terminado"] or (p["tipo"] == "examen" and p["dias"] is not None and p["dias"] < 0)
+
+
+def orden_plan(p: dict):
+    # Primero lo que viene, por cercanía; luego lo que no tiene fecha y los
+    # trabajos vencidos sin terminar (el más reciente antes); lo cerrado, al final.
+    dias = p["dias"]
+    if esta_cerrado(p):
+        return 2, False, abs(dias or 0)
+    if dias is not None and dias >= 0:
+        return 0, False, dias
+    return 1, dias is not None, -(dias or 0)
+
+
+def carpetas() -> list[str]:
+    try:
+        return sorted(p.name for p in r.ESTUDIO.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except OSError:
+        return []
+
+
+def reunir(avisos: Avisos) -> dict[str, dict]:
+    """{asignatura: {mazos, tests, planes}} de todo ~/Estudio."""
+    malos: list[Path] = []
+    try:
+        hallado = r.buscar(malos)
+        for ruta in sorted(r.ESTUDIO.rglob("*.json")) if r.ESTUDIO.exists() else []:
+            if not any(p.startswith(".") for p in ruta.relative_to(r.ESTUDIO).parts):
+                json_de(ruta, avisos)
+    except OSError:
+        avisos.append("No se puede leer entera la carpeta Estudio.")
+        hallado = {"mazos": [], "tests": [], "examenes": [], "trabajos": []}
+    for ruta in malos:
+        avisos.nuevo(ruta)
+
+    asignaturas: dict[str, dict] = {}
+
+    def de(nombre: str) -> dict:
+        return asignaturas.setdefault(nombre, {"mazos": [], "tests": [], "planes": []})
+
+    for nombre in carpetas():
+        de(nombre)
+    progreso = leer_cajas(avisos)
+    for mazo in hallado["mazos"]:
+        try:
+            de(mazo["asignatura"])["mazos"].append(resumir_mazo(mazo, progreso))
+        except Exception:
+            avisos.nuevo(mazo["ruta"])
+    todos = datos_de(r.RESULTADOS, avisos)
+    for test in hallado["tests"]:
+        de(test["asignatura"])["tests"].append(resumir_test(test, resultados(test, todos, avisos)))
+    planes = hallado["examenes"] + hallado["trabajos"]
+    todo = marcas_al_dia(planes, avisos)
+    for cosa in planes:
+        try:
+            tipo = "examen" if "plan" in cosa else "trabajo"
+            de(cosa["asignatura"])["planes"].append(resumir_plan(cosa, tipo, todo))
+        except Exception:
+            avisos.nuevo(cosa["ruta"])
+    for a in asignaturas.values():
+        a["planes"].sort(key=orden_plan)
+    return asignaturas
+
+
+# ── El texto ────────────────────────────────────────────────────────────
+
+def dia(texto: str | None) -> str:
+    d = r.fecha_de(texto)
+    return r.fecha_bonita(d) if d else "sin fecha"
+
+
+def cuantos(n: int, uno: str, varios: str) -> str:
+    return f"{n} {uno if n == 1 else varios}"
+
+
+def lista_corta(lineas: list[str], maximo: int, sangria: str = "") -> list[str]:
+    if len(lineas) <= maximo:
+        return lineas
+    return lineas[:maximo] + [f"{sangria}- y {len(lineas) - maximo} más"]
+
+
+def lineas_plan(p: dict) -> list[str]:
+    nombre = f"{'Examen' if p['tipo'] == 'examen' else 'Trabajo'} «{corto(p['titulo'], 60)}»"
+    cuenta = r.cuenta_atras(r.fecha_de(p["fecha"]))
+    cuando = f"{cuenta} ({dia(p['fecha'])})" if p["fecha"] else cuenta
+    if p["terminado"]:
+        return [f"- {nombre}: terminado."]
+    tareas = f"{p['hechas']} de {p['total']} tareas hechas" if p["total"] else "sin plan todavía"
+    lineas = [f"- {nombre}: {cuando} · {tareas}"]
+    if p["atrasadas"]:
+        lineas.append("  - Atrasadas sin hacer:")
+        lineas += lista_corta([f"    - {dia(t['fecha'])}: {corto(t['texto'])}" for t in p["atrasadas"]], 4, "    ")
+    if p["hoy"]:
+        lineas.append("  - Para hoy:")
+        lineas += lista_corta([f"    - {'(hecha) ' if t['hecha'] else ''}{corto(t['texto'])}" for t in p["hoy"]],
+                              4, "    ")
+    return lineas
+
+
+def informe(nombre: str, a: dict) -> list[str]:
+    lineas = [f"## Cómo va: {corto(nombre, 60)}"]
+    if not (a["mazos"] or a["tests"] or a["planes"]):
+        return lineas + ["Todavía no hay nada que repasar aquí (ni flashcards, ni tests, ni exámenes o trabajos)."]
+
+    if a["planes"]:
+        lineas += ["", "### Exámenes y trabajos"]
+        for p in a["planes"][:4]:
+            lineas += lineas_plan(p)
+        if len(a["planes"]) > 4:
+            lineas.append(f"- y {len(a['planes']) - 4} más")
+
+    if a["mazos"]:
+        lineas += ["", "### Flashcards"]
+        lineas += lista_corta([
+            f"- «{corto(m['titulo'], 50)}»: {m['total']} · {m['sin_estrenar']} sin estrenar · "
+            f"{cuantos(m['aprendidas'], 'aprendida', 'aprendidas')} · {m['hoy']} para hoy" for m in a["mazos"]], 6)
+        cuestan = list(dict.fromkeys(q for m in a["mazos"] for q in m["cuestan"]))
+        if cuestan:
+            lineas.append("- Las que más le cuestan (la última vez marcó «Otra vez»):")
+            lineas += lista_corta([f"  - {corto(q)}" for q in cuestan], 6, "  ")
+
+    if a["tests"]:
+        lineas += ["", "### Tests"]
+        hechos = [t for t in a["tests"] if t["veces"]]
+        hechos.sort(key=lambda t: t["ultima"]["fecha"], reverse=True)
+        lineas += lista_corta([
+            f"- «{corto(t['titulo'], 50)}»: {cuantos(t['veces'], 'vez', 'veces')} · "
+            f"mejor {t['mejor']['aciertos']}/{t['mejor']['total']} ({dia(t['mejor']['fecha'])}) · "
+            f"última {t['ultima']['aciertos']}/{t['ultima']['total']} ({dia(t['ultima']['fecha'])})"
+            for t in hechos], 6)
+        sin_hacer = [f"«{corto(t['titulo'], 40)}»" for t in a["tests"] if not t["veces"]]
+        if sin_hacer:
+            resto = f" y {len(sin_hacer) - 5} más" if len(sin_hacer) > 5 else ""
+            lineas.append(f"- Sin hacer: {', '.join(sin_hacer[:5])}{resto}")
+        if hechos:
+            lineas.append("- (No se guarda qué preguntas fallan en los tests.)")
+    return lineas
+
+
+def linea_resumen(nombre: str, a: dict) -> str:
+    partes = []
+    abiertos = [p for p in a["planes"] if not esta_cerrado(p)]
+    if abiertos:
+        p = abiertos[0]
+        hechas = f"{p['hechas']}/{p['total']} tareas" if p["total"] else "sin plan"
+        mas = f" y {len(abiertos) - 1} más" if len(abiertos) > 1 else ""
+        partes.append(f"{p['tipo']} «{corto(p['titulo'], 40)}» {r.cuenta_atras(r.fecha_de(p['fecha']))} "
+                      f"({hechas}){mas}")
+        # Lo de hoy y lo atrasado, de todos los planes abiertos (sin hacer primero).
+        de_hoy = sorted((t for p in abiertos for t in p["hoy"]), key=lambda t: t["hecha"])
+        if de_hoy:
+            cuales = "; ".join(("(hecha) " if t["hecha"] else "") + corto(t["texto"], 40) for t in de_hoy[:3])
+            resto = f" y {len(de_hoy) - 3} más" if len(de_hoy) > 3 else ""
+            partes.append(f"hoy {cuantos(len(de_hoy), 'tarea', 'tareas')}: {cuales}{resto}")
+        atrasadas = sum(len(p["atrasadas"]) for p in abiertos)
+        if atrasadas:
+            partes.append(cuantos(atrasadas, "tarea atrasada", "tareas atrasadas"))
+    if a["mazos"]:
+        cuestan = len({q for m in a["mazos"] for q in m["cuestan"]})
+        partes.append(f"{cuantos(sum(m['total'] for m in a['mazos']), 'tarjeta', 'tarjetas')}, "
+                      f"{sum(m['hoy'] for m in a['mazos'])} para hoy"
+                      + (f", {cuantos(cuestan, 'le cuesta', 'le cuestan')}" if cuestan else ""))
+    if a["tests"]:
+        sin_hacer = sum(1 for t in a["tests"] if not t["veces"])
+        partes.append(cuantos(len(a["tests"]), "test", "tests") + (f" ({sin_hacer} sin hacer)" if sin_hacer else ""))
+    return f"- **{corto(nombre, 40)}**: {' · '.join(partes) or 'nada pendiente'}"
+
+
+def resumen(asignaturas: dict[str, dict]) -> list[str]:
+    con_algo = [(n, a) for n, a in sorted(asignaturas.items(), key=lambda x: llano(x[0]))
+                if a["mazos"] or a["tests"] or a["planes"]]
+    if not con_algo:
+        return ["Todavía no hay nada que repasar (ni flashcards, ni tests, ni exámenes o trabajos)."]
+    return ["## Cómo va (todas las asignaturas)"] + lista_corta([linea_resumen(n, a) for n, a in con_algo], 40) + [
+        "", "Detalle de una: `ts-progreso \"Asignatura\"`."]
+
+
+# ── La orden ────────────────────────────────────────────────────────────
+
+def carpeta_actual() -> str | None:
+    """La asignatura de la carpeta en la que se está, o None."""
+    try:
+        aqui = Path.cwd()
+    except OSError:
+        return None
+    for ruta, base in ((aqui, r.ESTUDIO), (aqui.resolve(), r.ESTUDIO.resolve())):
+        try:
+            partes = ruta.relative_to(base).parts
+        except ValueError:
+            continue
+        return partes[0] if partes and not partes[0].startswith(".") else None
+    return None
+
+
+def elegir(pedida: str, nombres: list[str]) -> str | None:
+    """La que se llama así tal cual; si no, sin mirar NFC/NFD, mayúsculas y
+    tildes, en ese orden."""
+    for forma in (str, nfc, lambda n: nfc(n).strip().casefold(), llano):
+        for n in nombres:
+            if forma(n) == forma(pedida):
+                return n
+    return None
+
+
+def main() -> int:
+    for flujo in (sys.stdout, sys.stderr):
+        flujo.reconfigure(encoding="utf-8", errors="replace")
+    args = sys.argv[1:]
+    if "-h" in args or "--help" in args:
+        print(__doc__.strip())
+        return 0
+    en_json = "--json" in args
+    pedida = " ".join(a for a in args if a != "--json").strip()
+
+    avisos = Avisos()
+    asignaturas = reunir(avisos)
+    nombre = None
+    if pedida:
+        nombre = elegir(pedida, list(asignaturas))
+        if nombre is None:
+            hay = ", ".join(corto(n, 40) for n in sorted(asignaturas, key=llano)) or "ninguna todavía"
+            print(f"No hay ninguna asignatura «{corto(pedida, 60)}». Las que hay: {hay}.")
+            return 1
+    elif actual := carpeta_actual():
+        nombre = elegir(actual, list(asignaturas))
+
+    if en_json:
+        elegidas = [nombre] if nombre is not None else sorted(asignaturas, key=llano)
+        print(json.dumps({"asignaturas": [{"nombre": limpiar(n), **asignaturas[n]} for n in elegidas],
+                          "avisos": avisos}, ensure_ascii=False, indent=1))
+        return 0
+
+    lineas = informe(nombre, asignaturas[nombre]) if nombre is not None else resumen(asignaturas)
+    cola = [""] + [f"- Aviso: {a}" for a in lista_corta(list(avisos), 3)] if avisos else []
+    hueco = MAX_LINEAS - len(cola)
+    if len(lineas) > hueco:
+        lineas = lineas[:hueco - 1] + [f"… y {len(lineas) - hueco + 1} líneas más (completo con --json)."]
+    print("\n".join(lineas + cola))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

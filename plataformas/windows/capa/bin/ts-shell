@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""La terminal del Estudio en Windows (🐌 Terminal): PowerShell con su propio
+perfil (config/powershell/perfil.ps1: prompt, saludo y `ayuda`, `tema`), sin
+leer ni tocar el perfil de PowerShell del usuario."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+w.preparar_entorno()
+sys.exit(subprocess.call(["powershell.exe", "-NoLogo", "-NoProfile", "-NoExit",
+                          "-ExecutionPolicy", "Bypass",
+                          "-File", str(w.CONFIG / "powershell" / "perfil.ps1")]))

@@ -1,0 +1,40 @@
+# ── TermStudy · Ghostty ────────────────────────────────────────────────
+
+# Solo la usa la ventana del Estudio (ts-ventana la abre con
+# --config-default-files=false): la config de Ghostty del usuario no se
+# lee ni se toca.
+
+# Paleta: cambia sola con el modo claro/oscuro de KDE.
+theme = light:@TS@/config/ghostty/themes/@TEMAS_CLARO@,dark:@TS@/config/ghostty/themes/@TEMAS_OSCURO@
+# El tema que se elige con 🎨 (ts-tema) va en config/ghostty/tema,
+# que se lee después y manda. Si no existe, se queda el de arriba.
+config-file = ?@TS@/config/ghostty/tema
+
+# Fuente elegante con serifa; los iconos salen de Symbols Nerd Font.
+font-family = "BlexMono Nerd Font"
+font-family = "Symbols Nerd Font Mono"
+font-size = 13
+adjust-cell-height = 12%
+
+# Aire alrededor del texto.
+window-padding-x = 18
+window-padding-y = 14
+window-padding-balance = true
+window-padding-color = extend
+
+# Ventana.
+maximize = true
+window-theme = auto
+background-opacity = 0.97
+background-blur = true
+confirm-close-surface = false
+unfocused-split-opacity = 0.92
+
+# Cursor y ratón.
+cursor-style = bar
+cursor-style-blink = true
+mouse-hide-while-typing = true
+copy-on-select = clipboard
+
+# Ctrl+C copia si hay algo seleccionado; si no, funciona como siempre.
+keybind = performable:ctrl+c=copy_to_clipboard

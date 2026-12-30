@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Ventanitas del Estudio con lo que haya en el escritorio: kdialog en KDE,
+# zenity en GNOME y los demás.
+#   ts-dialogo si-no TITULO TEXTO SI NO                → 0 sí · 1 no
+#   ts-dialogo si-no-cancelar TITULO TEXTO SI NO CANC  → 0 sí · 1 no · 2 cancelar
+#   ts-dialogo texto TITULO PREGUNTA                   → escribe la respuesta
+#   ts-dialogo archivos TITULO CARPETA                 → una ruta por línea
+#   ts-dialogo contrasena TITULO TEXTO                 → escribe la contraseña
+# Sin ninguno de los dos, termina con 3.
+que="${1:-}"; titulo="${2:-}"
+
+herramienta() {
+    if [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]] && command -v kdialog >/dev/null; then
+        echo kdialog
+    elif command -v zenity >/dev/null; then
+        echo zenity
+    elif command -v kdialog >/dev/null; then
+        echo kdialog
+    fi
+}
+
+h="$(herramienta)"
+[[ -n "$h" ]] || exit 3
+
+case "$h:$que" in
+    kdialog:si-no)
+        kdialog --title "$titulo" --yes-label "$4" --no-label "$5" --warningyesno "$3" 2>/dev/null ;;
+    zenity:si-no)
+        zenity --question --title="$titulo" --text="$3" --ok-label="$4" --cancel-label="$5" 2>/dev/null ;;
+    kdialog:si-no-cancelar)
+        kdialog --title "$titulo" --yes-label "$4" --no-label "$5" --cancel-label "$6" \
+            --warningyesnocancel "$3" 2>/dev/null ;;
+    zenity:si-no-cancelar)
+        # zenity: el botón extra no sale por el código de salida sino por la salida.
+        r="$(zenity --question --title="$titulo" --text="$3" --ok-label="$4" \
+            --cancel-label="$6" --extra-button="$5" 2>/dev/null)"
+        case "$?:$r" in
+            0:*) exit 0 ;;
+            *:"$5") exit 1 ;;
+            *) exit 2 ;;
+        esac ;;
+    kdialog:texto)
+        kdialog --title "$titulo" --inputbox "$3" "" 2>/dev/null ;;
+    zenity:texto)
+        zenity --entry --title="$titulo" --text="$3" 2>/dev/null ;;
+    kdialog:archivos)
+        kdialog --title "$titulo" --multiple --separate-output --getopenfilename "$3" 2>/dev/null ;;
+    zenity:archivos)
+        zenity --file-selection --multiple --separator=$'\n' --title="$titulo" \
+            --filename="${3%/}/" 2>/dev/null ;;
+    kdialog:contrasena)
+        kdialog --title "$titulo" --password "$3" 2>/dev/null ;;
+    zenity:contrasena)
+        zenity --entry --hide-text --title="$titulo" --text="$3" 2>/dev/null ;;
+    *)
+        echo "Uso: ts-dialogo si-no|si-no-cancelar|texto|archivos|contrasena TITULO …" >&2
+        exit 2 ;;
+esac

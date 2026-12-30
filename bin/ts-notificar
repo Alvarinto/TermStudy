@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Aviso del escritorio con el nombre y el icono del Estudio.
+#   ts-notificar TITULO TEXTO
+notify-send --app-name="@ESTUDIO_PRODUCTO@" --icon=@ESTUDIO_ICONO@ "${1:-}" "${2:-}" 2>/dev/null || true

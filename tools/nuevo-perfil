@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Crea un perfil nuevo copiando el de ejemplo.
+#   tools/nuevo-perfil                 → ./perfil (en un fork: el tuyo)
+#   tools/nuevo-perfil <carpeta> [nombre]   → en esa carpeta
+# Después: edita su perfil.toml (las claves están en defectos/perfil.toml),
+# comprueba con `python3 tools/perfil.py comprobar <carpeta>` e instala con
+# `bash install.sh --perfil <carpeta>`.
+set -euo pipefail
+RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+destino="${1:-$RAIZ/perfil}"
+nombre="${2:-$(basename "$destino")}"
+[[ ! -e "$destino" ]] || { echo "Ya existe $destino: no lo toco." >&2; exit 1; }
+mkdir -p "$(dirname "$destino")"
+cp -a "$RAIZ/perfiles/ejemplo" "$destino"
+sed -i "s|^nombre = \"ejemplo\"$|nombre = \"$nombre\"|" "$destino/perfil.toml"
+python3 "$RAIZ/tools/perfil.py" comprobar "$destino"
+echo "Perfil creado en $destino: edita $destino/perfil.toml"

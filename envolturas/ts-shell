@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# TermStudy · la shell de los paneles: fish con su configuración, su
+# historial y sus variables dentro de TermStudy. fish fija sus carpetas al
+# arrancar; su config.fish devuelve después las XDG del usuario a lo que se
+# lance desde ella. No cambia la shell del usuario.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+real="$(ts_real fish)" || real="$(ts_real bash)"
+export XDG_CONFIG_HOME="$TS/config"
+export XDG_DATA_HOME="$TS/datos/fish"
+export XDG_CACHE_HOME="$TS/cache"
+exec "$real" "$@"

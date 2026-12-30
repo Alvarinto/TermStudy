@@ -1,0 +1,13 @@
+{
+  "name": "@ESTUDIO_PRODUCTO@",
+  "base": "dark-ansi",
+  "overrides": {
+    "composerSidebarBackground": "ansi:black",
+    "userMessageBackground": "ansi:black",
+    "selectionBg": "ansi:yellow",
+    "promptBorder": "ansi:blue",
+    "promptBorderShimmer": "ansi:blueBright",
+    "inactive": "ansi:blackBright",
+    "subtle": "ansi:blackBright"
+  }
+}

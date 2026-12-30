@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Visor de 📚 Apuntes en Windows (a la derecha del explorador): mado con el
+apunte que toque, sin su árbol.
+
+Sin señales POSIX: ts-leer deja el pedido en cache/visor/pedido.md y este
+bucle, que lo mira tres veces por segundo, cierra mado y lo abre con el
+nuevo. Si mado se cae, no se bloquea el panel: se dice en cristiano, la traza
+va a cache/visor-errores.log y con Enter se vuelve a la guía. Los PDF se
+abren siempre en el visor de Windows (ts-pdf)."""
+
+import datetime
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+PEDIDO = w.VISOR / "pedido.md"
+ACTUAL = w.VISOR / "actual"
+LOG = w.CACHE / "visor-errores.log"
+GUIA = w.ESTUDIO / "@ESTUDIO_GUIA@"
+
+
+def quitar_arbol(proceso: subprocess.Popen) -> None:
+    """mado no puede empezar sin su árbol: se le manda su tecla «b»."""
+    time.sleep(1.2)
+    panel = os.environ.get("ZELLIJ_PANE_ID")
+    if panel and proceso.poll() is None:
+        w.zellij("action", "write-chars", "--pane-id", panel, "b")
+
+
+def registrar(ruta: Path, codigo: int, err: Path) -> None:
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"=== {datetime.datetime.now():%F %T} · mado salió con código {codigo} · {ruta}\n")
+        f.write(w.leer(err) + "\n\n")
+
+
+def esperar_enter_o_pedido() -> None:
+    """Hasta Enter o un pedido de otro apunte, sin dejar nada leyendo del
+    teclado después (si no, se comería las teclas del siguiente mado)."""
+    import msvcrt
+    while not PEDIDO.exists():
+        while msvcrt.kbhit():
+            if msvcrt.getwch() in "\r\n":
+                return
+        time.sleep(0.1)
+
+
+def main() -> int:
+    w.preparar_entorno()
+    os.chdir(w.ESTUDIO if w.ESTUDIO.is_dir() else w.HOME)
+    w.VISOR.mkdir(parents=True, exist_ok=True)
+    PEDIDO.unlink(missing_ok=True)
+    mado = [str(w.OPT / "mado.exe"), "-config", str(w.CONFIG / "mado" / "config.toml")]
+    err = w.VISOR / "mado.err"
+    actual = GUIA
+    while True:
+        w.esperar_tamano()
+        pedido = w.leer(PEDIDO)
+        if pedido:
+            PEDIDO.unlink(missing_ok=True)
+            actual = Path(pedido)
+        if not actual.is_file():
+            actual = GUIA
+        w.escribir(ACTUAL, str(actual))
+        with open(err, "w", encoding="utf-8") as salida_err:
+            proceso = subprocess.Popen(mado + ([str(actual)] if actual.is_file() else []),
+                                       stderr=salida_err)
+            threading.Thread(target=quitar_arbol, args=(proceso,), daemon=True).start()
+            cerrado_a_proposito = False
+            while proceso.poll() is None:
+                time.sleep(0.3)
+                if PEDIDO.exists():
+                    cerrado_a_proposito = True
+                    proceso.terminate()
+                    proceso.wait()
+        if cerrado_a_proposito:
+            continue
+        caida = proceso.returncode != 0 or "panic" in w.leer(err)
+        if not caida:
+            actual = GUIA        # se salió con «q»: vuelve la guía
+            continue
+        registrar(actual, proceso.returncode, err)
+        print("\x1b[?1000l\x1b[?1006l\x1b[?1049l\x1b[?25h\x1b[0m\x1b[H\x1b[2J", end="")
+        print("📖 El lector de apuntes se ha cerrado sin querer.\n")
+        print(f"   No ha podido enseñar «{actual.name}».")
+        print("   Tus apuntes están bien: no se ha perdido nada.\n")
+        print("   Pulsa \x1b[1mEnter\x1b[0m para volver a la guía,")
+        print("   o abre otro apunte desde la izquierda.")
+        esperar_enter_o_pedido()
+        actual = GUIA
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(0)

@@ -1,0 +1,41 @@
+"$schema" = 'https://starship.rs/config-schema.json'
+
+# TermStudy · prompt corto y amable.
+# Solo usa colores ANSI por nombre, así sigue a la paleta clara u oscura.
+
+add_newline = true
+format = """
+[╭─](bright-black) $directory$git_branch$cmd_duration
+[╰─](bright-black)$character"""
+right_format = "$time"
+
+[character]
+success_symbol = "[ @ESTUDIO_EMOJI@ ›](bold yellow)"
+error_symbol = "[ @ESTUDIO_EMOJI_SECUNDARIO@ ›](bold red)"
+
+[directory]
+style = "bold yellow"
+read_only = " 🔒"
+truncation_length = 3
+truncation_symbol = "…/"
+home_symbol = "🏡 casa"
+
+[directory.substitutions]
+"Estudio" = "📚 Estudio"
+"Documentos" = "📄 Documentos"
+"Descargas" = "📥 Descargas"
+
+[git_branch]
+format = " [🌿 $branch]($style)"
+style = "green"
+
+[cmd_duration]
+min_time = 3000
+format = " [⏳ $duration]($style)"
+style = "bright-black"
+
+[time]
+disabled = false
+format = "[$time]($style)"
+style = "bright-black"
+time_format = "%H:%M"

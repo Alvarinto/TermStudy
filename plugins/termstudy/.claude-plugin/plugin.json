@@ -1,0 +1,7 @@
+{
+  "name": "termstudy",
+  "version": "0.1.0",
+  "description": "Gestor dentro de Claude Code (terminal y app de escritorio): reloj, pomodoro, botones de skills, datos curiosos, campanita y, en la app, tema y persona del Estudio.",
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}

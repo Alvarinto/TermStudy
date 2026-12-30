@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Crea una asignatura (Windows): su carpeta en ~/Estudio y su pestaña en el
+Estudio, donde Claude empieza preparando su CLAUDE.md (/nueva-asignatura).
+  ts-nueva-asignatura "Genética"
+Sin nombre, lo pregunta con una ventanita (ts-dialogo)."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+
+def main() -> int:
+    w.preparar_entorno()
+    os.chdir(w.HOME)  # la carpeta de trabajo puede ser una asignatura borrada
+    nombre = sys.argv[1] if len(sys.argv) > 1 else ""
+    if not nombre:
+        r = subprocess.run(w.estudio("ts-dialogo", "texto", "Nueva asignatura",
+                                     "¿Cómo se llama la asignatura? @ESTUDIO_EMOJI@"),
+                           capture_output=True, text=True, encoding="utf-8")
+        if r.returncode != 0:
+            return 1
+        nombre = r.stdout.strip()
+    # Sin barras ni espacios sobrantes; nada de nombres vacíos u ocultos.
+    nombre = nombre.replace("/", "").replace("\\", "").strip().lstrip(". ").strip()
+    if not nombre:
+        return 1
+    carpeta = w.ESTUDIO / nombre
+    pestana = subprocess.run(w.estudio("ts-layout", "--pestana", str(carpeta)), capture_output=True,
+                             text=True, encoding="utf-8").stdout.strip()
+    ocultas = w.DATOS / "asignaturas-ocultas.txt"
+    if ocultas.is_file():
+        lineas = [l for l in ocultas.read_text(encoding="utf-8").splitlines() if l.strip() != nombre]
+        w.escribir(ocultas, "".join(l + "\n" for l in lineas))
+    hay = w.pestanas()
+    tiene_pestana = pestana in hay
+    if carpeta.is_dir() and tiene_pestana:
+        w.zellij("action", "go-to-tab-name", pestana)
+        print(nombre)
+        return 0
+    carpeta.mkdir(parents=True, exist_ok=True)
+    print(nombre, flush=True)
+    if tiene_pestana:
+        # Su pestaña era de una carpeta que se borró: mejor montar todo de nuevo.
+        subprocess.call(w.estudio("ts-reiniciar"))
+        return 0
+    layout = subprocess.run(w.estudio("ts-layout", "--una", nombre), capture_output=True,
+                            text=True, encoding="utf-8").stdout.strip()
+    if layout:
+        w.zellij("action", "new-tab", "--layout", layout, "--name", pestana, "--cwd", str(carpeta))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

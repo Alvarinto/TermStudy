@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Pide la contraseña del ordenador con una ventanita (hace de SUDO_ASKPASS):
+# la usan ts-sistema y el instalador cuando no hay terminal, porque los lanza
+# Claude. La contraseña va directa a sudo: ni Claude ni el Estudio la ven ni
+# la guardan. TS_CONTRASENA_MOTIVO dice para qué se pide.
+dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+motivo="${TS_CONTRASENA_MOTIVO:-Hay que instalar algunos programas en el ordenador}"
+exec "$dir/ts-dialogo" contrasena "@ESTUDIO_EMOJI@ Contraseña del ordenador" "$motivo.
+
+Escribe la contraseña con la que entras en el ordenador y pulsa Aceptar.
+Va directa al sistema: Claude no la ve y no se guarda en ningún sitio."

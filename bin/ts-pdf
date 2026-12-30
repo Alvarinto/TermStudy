@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Abre un PDF con el visor elegido para el Estudio
+# (~/.local/share/termstudy/datos/visor-pdf, o --aqui para forzar el panel):
+#   okular   → el visor de KDE, en su propia ventana (por defecto)
+#   panel    → en el visor de la derecha de 📚 Apuntes, página a página
+#              (q para volver a los apuntes)
+#   flotante → tdf en una ventana flotante del Estudio
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+modo="$(cat "$TS/datos/visor-pdf" 2>/dev/null || echo okular)"
+if [[ "${1:-}" == "--aqui" ]]; then
+    modo="panel"
+    shift
+fi
+[[ $# -gt 0 ]] || exit 0
+archivo="$(realpath "$1")"
+VISOR="${XDG_RUNTIME_DIR:-/tmp}/termstudy-visor"
+
+okular_o_lo_que_haya() {
+    if command -v okular >/dev/null; then
+        setsid ts-externo okular "$archivo" >/dev/null 2>&1 &
+    else
+        setsid ts-externo xdg-open "$archivo" >/dev/null 2>&1 &
+    fi
+}
+
+command -v tdf >/dev/null || { okular_o_lo_que_haya; exit 0; }
+
+case "$modo" in
+    panel | tdf)
+        if [[ -f "$VISOR.pid" ]]; then
+            printf '%s' "$archivo" > "$VISOR.pdf"
+            kill "$(cat "$VISOR.pid")" 2>/dev/null
+            [[ -n "${ZELLIJ:-}" ]] && zellij action go-to-tab-name "📚 Apuntes" >/dev/null 2>&1
+        else
+            okular_o_lo_que_haya
+        fi
+        ;;
+    flotante)
+        if [[ -n "${ZELLIJ:-}" ]]; then
+            exec zellij run --floating --close-on-exit \
+                --width 92% --height 92% --x 4% --y 4% \
+                --name "📄 ${archivo##*/} · q para cerrar" -- tdf --max-wide 1 "$archivo"
+        fi
+        okular_o_lo_que_haya
+        ;;
+    *)
+        okular_o_lo_que_haya
+        ;;
+esac

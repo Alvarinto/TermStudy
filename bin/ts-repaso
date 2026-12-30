@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Pestaña 🃏 Repaso: el repasador, que vuelve a abrirse si se cierra.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+cd "$HOME/Estudio" 2>/dev/null || cd "$HOME"
+while true; do
+    until [[ "$(stty size 2>/dev/null | cut -d' ' -f2)" -gt 0 ]] 2>/dev/null; do sleep 0.3; done
+    repasar
+    sleep 0.5
+done

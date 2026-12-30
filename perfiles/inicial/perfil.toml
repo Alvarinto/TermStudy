@@ -1,0 +1,23 @@
+# ── Perfil inicial (neutro) ────────────────────────────────────────────
+# El que se instala si no hay otro: un Estudio sin nombre de nadie que, en
+# 🏡 General, arranca /mi-estudio para que Claude prepare con la persona su
+# perfil (~/.local/share/termstudy/perfil) y lo instale. El instalador lo
+# reconoce por su nombre: «inicial» deja datos/perfil-pendiente y, al pasar
+# de él a otro perfil, estrena los valores de partida del nuevo.
+esquema = 1
+
+[perfil]
+nombre = "inicial"
+
+[persona]
+nombre = "estudiante"
+estudios = "sus estudios"
+intereses = "lo que le guste"
+
+[textos]
+sugerencia = "Escribe hola y pulsa Enter para empezar"
+rincon_claude = "un rincón tranquilo con un reloj grande (al preparar su Estudio puede ser lo que quiera)"
+
+[panel]
+skills = "mi-estudio, resumir, explicar, test"
+mas = "esquema, flashcards, examen, glosario, notebooklm, trabajo, digitalizar, ejercicios"

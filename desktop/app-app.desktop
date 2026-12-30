@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=@ESTUDIO_PRODUCTO@@APP_SUFIJO@
+GenericName=Estudio con Claude
+Comment=@ESTUDIO_DESCRIPCION@
+Exec=@TS@/bin/ts-app abrir
+Icon=@ESTUDIO_ICONO@
+Terminal=false
+Categories=@ESTUDIO_CATEGORIAS@
+Keywords=@ESTUDIO_PALABRAS@

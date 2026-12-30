@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""El perfil de la persona en Windows (lo usan /mi-estudio y
+/construir-estudio). Mismas órdenes que en Linux:
+  ts-perfil entorno | carpeta | comprobar | emoji [--asignatura] E… | sellar
+  ts-perfil poner seccion.clave=valor… | montar
+  ts-perfil icono [dibujo.toml] | sonido TIPO | muestrario [temas.toml] [dibujos…]
+  ts-perfil probar PROGRAMA [ARGS] | copia | instalar | reiniciar
+Diferencias: `probar` arranca el programa en una consola oculta (solo programas de Python; no hay pty),
+`sonido` suena con winsound e `instalar` usa el instalador de Windows de la
+copia de la base (plataformas/windows/instalar.py)."""
+
+import datetime
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+BASE = w.TS / "base"
+PERFIL = w.TS / "perfil"
+PY = w.python()
+
+
+def herramienta(nombre: str, *args: str) -> int:
+    return subprocess.call([PY, str(BASE / "tools" / nombre), *args])
+
+
+def valor(seccion: str, clave: str) -> str:
+    sys.path.insert(0, str(BASE / "tools"))
+    import perfil  # noqa: E402 (tools/perfil.py de la copia de la base)
+    return perfil.cargar(PERFIL)[seccion][clave]
+
+
+def entorno() -> int:
+    asignaturas = sorted(d.name for d in w.ESTUDIO.iterdir() if d.is_dir()) if w.ESTUDIO.is_dir() else []
+    env = w.leer(w.DATOS / "perfil.env")
+    instalado = next((l.split("=", 1)[1].strip("'") for l in env.splitlines()
+                      if l.startswith("P_PERFIL_NOMBRE=")), "")
+    print("escritorio: Windows")
+    print(f"sistema: {platform.platform()}")
+    print("terminal: rio")
+    print(f"perfil instalado: {instalado}")
+    print(f"perfil pendiente: {'si' if (w.DATOS / 'perfil-pendiente').exists() else 'no'}")
+    print(f"carpeta del perfil: {PERFIL} ({'existe' if (PERFIL / 'perfil.toml').is_file() else 'aún no existe'})")
+    print(f"encargo: {PERFIL / 'encargo.md' if (PERFIL / 'encargo.md').is_file() else 'no hay'}")
+    print(f"tema elegido: {w.leer(w.DATOS / 'tema') or 'el de serie'}")
+    print(f"asignaturas: {' '.join(asignaturas) or 'ninguna'}")
+    print(f"base: {BASE}")
+    print("programas del sistema: en Windows no se instalan (solo Python, Textual, curses y pip)")
+    return 0
+
+
+def probar(argv: list[str]) -> int:
+    """Lo arranca en una consola oculta unos segundos: aguanta si sigue vivo y no
+    ha soltado ningún error de Python (cache/probar.log)."""
+    if not argv:
+        print("Uso: ts-perfil probar PROGRAMA [ARGS]", file=sys.stderr)
+        return 2
+    if argv[0] in ("ts-python", "python", "python3"):
+        argv = argv[1:]
+    elif (w.BIN / argv[0]).is_file():
+        argv = [str(w.BIN / argv[0]), *argv[1:]]
+    segundos = float(os.environ.get("TS_PROBAR_SEGUNDOS", "5"))
+    log = w.CACHE / "probar.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("", encoding="utf-8")
+    # Ningún manejador redirigido: curses (PDCurses) necesita la consola de
+    # verdad («Redirection is not supported»). El error de Python lo apunta el
+    # propio programa: se arranca envuelto, con su stderr en el registro.
+    envoltura = ("import os, runpy, sys; registro, *sys.argv = sys.argv[1:]; "
+                 "sys.stderr = open(registro, 'w', encoding='utf-8', buffering=1); "
+                 "sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0]))); "
+                 "runpy.run_path(sys.argv[0], run_name='__main__')")
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = 0
+    p = subprocess.Popen([PY, "-X", "utf8", "-c", envoltura, str(log), *argv],
+                         creationflags=w.CREATE_NEW_CONSOLE, startupinfo=info)
+    fin = time.time() + segundos
+    while time.time() < fin and p.poll() is None:
+        time.sleep(0.2)
+    vivo = p.poll() is None
+    if vivo:
+        p.terminate()
+        p.wait()
+    texto = w.leer(log)
+    if vivo and "Traceback (most recent call last)" not in texto:
+        print(f"✓ {Path(argv[-1]).name} ha aguantado {segundos:g} s sin errores")
+        return 0
+    print(f"✗ {Path(argv[-1]).name} se ha cerrado (código {p.returncode}). Lo último que escribió:")
+    print("\n".join(texto.splitlines()[-25:]))
+    return 1
+
+
+def instalar() -> int:
+    if not (PERFIL / "perfil.toml").is_file():
+        print(f"✗ Aún no hay perfil en {PERFIL}.", file=sys.stderr)
+        return 1
+    if herramienta("perfil.py", "comprobar", str(PERFIL)) != 0:
+        print("✗ El perfil tiene errores (mira arriba).", file=sys.stderr)
+        return 1
+    pendiente = (w.DATOS / "perfil-pendiente").exists()
+    log = w.CACHE / "instalar-perfil.log"
+    orden = [PY, str(BASE / "plataformas" / "windows" / "instalar.py"), "--perfil", str(PERFIL)]
+    if os.environ.get("TS_PERFIL_PRUEBA") == "1":
+        orden.append("--prueba")
+    with open(log, "w", encoding="utf-8", errors="replace") as salida:
+        r = subprocess.call(orden, stdout=salida, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    lineas = w.leer(log).splitlines()
+    print("\n".join(l for l in lineas if l.lstrip().startswith(("🌱", "✓", "•", "✗")))[-3000:])
+    if r != 0:
+        print(f"\n✗ La instalación no ha terminado (código {r}). Lo último:")
+        print("\n".join(lineas[-15:]))
+        print(f"(todo en {log})")
+        return 1
+    if pendiente:
+        w.escribir(w.DATOS / "tour-pendiente", datetime.date.today().isoformat())
+    print("\n✓ Estudio instalado con el perfil. Falta reiniciarlo: ts-perfil reiniciar")
+    return 0
+
+
+def main() -> int:
+    if not (BASE / "tools" / "perfil.py").is_file():
+        print(f"✗ Falta la copia de TermStudy en {BASE}: vuelve a ejecutar el instalador.",
+              file=sys.stderr)
+        return 1
+    args = sys.argv[1:]
+    orden, resto = (args[0] if args else ""), args[1:]
+    if orden == "entorno":
+        return entorno()
+    if orden == "carpeta":
+        if not (PERFIL / "perfil.toml").is_file():
+            PERFIL.mkdir(parents=True, exist_ok=True)
+            (PERFIL / "perfil.toml").write_text(
+                f"# Perfil del Estudio (lo prepara /mi-estudio). Claves: {BASE / 'defectos/perfil.toml'}\n"
+                'esquema = 1\n\n[perfil]\nnombre = "mio"\n', encoding="utf-8")
+        print(PERFIL)
+        return 0
+    if orden == "comprobar":
+        return herramienta("perfil.py", "comprobar", str(PERFIL))
+    if orden == "poner":
+        return herramienta("perfil.py", "poner", str(PERFIL), *resto)
+    if orden == "montar":
+        return herramienta("perfil.py", "montar", str(PERFIL))
+    if orden == "emoji":
+        return herramienta("perfil.py", "emoji", *resto)
+    if orden == "sellar":
+        return herramienta("perfil.py", "sellar", str(PERFIL))
+    if orden == "icono":
+        dibujo = resto[0] if resto else str(PERFIL / "fuentes" / "icono.toml")
+        if not Path(dibujo).is_file():
+            print(f"✗ No encuentro el dibujo del icono: {dibujo}", file=sys.stderr)
+            return 1
+        return herramienta("icono.py", "--desde", dibujo, "--nombre", valor("estudio", "icono"),
+                           "--salida", str(PERFIL / "assets" / "icono"),
+                           "--logo", str(PERFIL / "config" / "fastfetch" / "logo.txt"))
+    if orden == "sonido":
+        if not resto:
+            print("✗ Falta el tipo de sonido", file=sys.stderr)
+            return 2
+        wav = PERFIL / "share" / "campanita.wav"
+        r = herramienta("campanita.py", "--sonido", resto[0], "--salida", str(wav))
+        if r == 0:
+            import winsound
+            winsound.PlaySound(str(wav), winsound.SND_FILENAME)
+        return r
+    if orden == "muestrario":
+        temas = Path(resto[0]) if resto else PERFIL / "temas.toml"
+        if not temas.is_file():
+            temas = BASE / "defectos" / "temas.toml"
+        html = w.CACHE / "muestrario.html"
+        r = herramienta("muestrario.py", str(temas), str(html), *resto[1:])
+        if r == 0:
+            os.startfile(str(html))  # noqa: S606 (Windows)
+            print(f"✓ muestrario abierto en el navegador ({html})")
+        return r
+    if orden == "probar":
+        return probar(resto)
+    if orden == "copia":
+        if not PERFIL.is_dir():
+            print("Aún no hay perfil: nada que copiar.")
+            return 0
+        destino = w.TS / "copias" / f"perfil-{datetime.datetime.now():%Y%m%d-%H%M%S}"
+        shutil.copytree(PERFIL, destino)
+        print(f"✓ copia del perfil en {destino}")
+        return 0
+    if orden == "instalar":
+        return instalar()
+    if orden == "reiniciar":
+        return subprocess.call(w.estudio("ts-reiniciar"))
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

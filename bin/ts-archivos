@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Explorador de archivos (yazi) de la pestaña 📂 Archivos.
+# Espera a que el panel tenga tamaño (al arrancar la sesión a veces aún no
+# lo tiene) y, si se cierra, vuelve a abrirse solo.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+cd "$HOME/Estudio" 2>/dev/null || cd "$HOME"
+
+tiene_tamano() {
+    local columnas
+    columnas="$(stty size 2>/dev/null | cut -d' ' -f2)"
+    [[ -n "$columnas" && "$columnas" -gt 0 ]]
+}
+
+while true; do
+    until tiene_tamano; do sleep 0.3; done
+    yazi
+    sleep 0.5
+done

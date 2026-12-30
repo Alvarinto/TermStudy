@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# TermStudy · Claude Code con su propia carpeta (CLAUDE.md, ajustes, skills,
+# mod, memoria e historial): el ~/.claude del usuario no se toca.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+export CLAUDE_CONFIG_DIR="$TS/claude"
+real="$(ts_real claude)" || { echo "No encuentro Claude Code." >&2; exit 127; }
+exec "$real" "$@"

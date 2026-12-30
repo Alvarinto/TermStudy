@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Programas del sistema para el perfil, sin terminal ni jerga: lo usa Claude
+# al construir el Estudio (/construir-estudio). Solo los repositorios
+# oficiales de la distribución (y los que ya estén configurados), con nombres
+# genéricos que traduce el adaptador (plataformas/distro de la copia de la
+# base). La contraseña se pide con una ventanita (ts-contrasena): Claude nunca
+# usa sudo directamente.
+#   ts-sistema estado P…     una línea por paquete: «P<TAB>instalado|disponible|no»
+#   ts-sistema instalar P…   instala los que falten (pide la contraseña si hace falta)
+#   ts-sistema pip M==V…     módulos de PyPI, con versión exacta, en el entorno
+#                            propio del Estudio (opt/python, lo usa ts-python)
+# Lo que se instale aquí hay que apuntarlo también en el perfil ([sistema]
+# paquetes / pip) para que el instalador lo ponga en otro ordenador.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+BASE="$TS/base"
+
+ok()    { printf '✓ %s\n' "$*"; }
+aviso() { printf '• %s\n' "$*"; }
+fallo() { printf '✗ %s\n' "$*" >&2; exit 1; }
+
+orden="${1:-}"
+shift || true
+[[ $# -gt 0 ]] || fallo "Uso: ts-sistema estado|instalar|pip NOMBRES…"
+
+if [[ "$orden" == pip ]]; then
+    for m in "$@"; do
+        [[ "$m" =~ ^[A-Za-z0-9._-]+(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9.+!_-]+$ ]] \
+            || fallo "«$m» necesita su versión exacta (nombre==versión)"
+    done
+    venv="$TS/opt/python"
+    mkdir -p "$TS/opt"
+    [[ -x "$venv/bin/python" ]] || python3 -m venv --system-site-packages "$venv" \
+        || fallo "No se pudo crear el entorno de Python del Estudio"
+    "$venv/bin/python" -m pip install --quiet --disable-pip-version-check "$@" \
+        || fallo "No se pudieron instalar: $*"
+    ok "$* (en $venv; apúntalo en [sistema] pip del perfil)"
+    exit 0
+fi
+
+for p in "$@"; do
+    # Nombres de paquete normales: nada que pueda pasar por una opción.
+    [[ "$p" =~ ^[a-z0-9][a-z0-9+._-]*$ ]] || fallo "Nombre de paquete raro: «$p»"
+done
+
+distro=""
+if [[ -r /etc/os-release ]]; then
+    ids="$(. /etc/os-release; echo " ${ID:-} ${ID_LIKE:-} ")"
+    case "$ids" in
+        *" fedora "*) distro=fedora ;;
+        *" arch "*) distro=arch ;;
+    esac
+fi
+[[ -n "$distro" ]] || fallo "No sé instalar programas en esta distribución."
+[[ -f "$BASE/plataformas/distro/$distro.sh" ]] || fallo "Falta la copia de TermStudy en $BASE (reinstala el Estudio)."
+# shellcheck source=/dev/null
+source "$BASE/plataformas/distro/$distro.sh"
+
+case "$orden" in
+    estado)
+        distro_estado "$@"
+        ;;
+    instalar)
+        mapfile -t faltan < <(distro_faltan "$@")
+        if [[ ${#faltan[@]} -eq 0 ]]; then
+            ok "ya estaba todo instalado: $*"
+            exit 0
+        fi
+        export SUDO_ASKPASS="$TS/bin/ts-contrasena"
+        export TS_CONTRASENA_MOTIVO="${TS_CONTRASENA_MOTIVO:-Claude va a instalar en el ordenador lo que necesita tu Estudio: ${faltan[*]}}"
+        sudo() { command sudo -A "$@"; }
+        sudo -v || fallo "Sin la contraseña no se pueden instalar programas (no pasa nada: se puede intentar luego)."
+        distro_instalar "${faltan[@]}"
+        mapfile -t siguen < <(distro_faltan "${faltan[@]}")
+        [[ ${#siguen[@]} -eq 0 ]] || fallo "No se han podido instalar: ${siguen[*]}"
+        ok "instalado: ${faltan[*]} (apúntalo en [sistema] paquetes del perfil)"
+        ;;
+    *)
+        fallo "Uso: ts-sistema estado|instalar|pip NOMBRES…"
+        ;;
+esac

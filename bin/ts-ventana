@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Abre la ventana del Estudio: el terminal elegido al instalar
+# (datos/terminal: ghostty o rio) con la configuración de TermStudy (no lee
+# la del usuario) y, dentro, ts-estudio. Lo usan el icono, el reinicio y
+# «Preguntar a Claude» cuando el Estudio está cerrado.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+# Abierto desde una sesión de Claude Code (lo normal es por systemd-run, que
+# ya empieza limpio): sin sus marcas, el Claude del Estudio se creería una
+# sesión hija y no guardaría las conversaciones. Se quedan las
+# CLAUDE_CODE_USE_* (el proveedor que haya elegido la persona).
+unset BUN_INSPECT BUN_INSPECT_CONNECT_TO BUN_INSPECT_NOTIFY
+if [[ -n "${CLAUDECODE:-}" ]]; then
+    for v in $(compgen -e); do
+        case "$v" in
+            CLAUDE_CODE_USE_*) ;;
+            CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_*) unset "$v" ;;
+        esac
+    done
+fi
+terminal="$(cat "$TS/datos/terminal" 2>/dev/null || echo ghostty)"
+
+case "$terminal" in
+    rio)
+        export RIO_CONFIG_HOME="$TS/config/rio"
+        # Con imagen de fondo, Rio va con los colores del modo de ahora.
+        "$TS/bin/ts-tema" --modo >/dev/null 2>&1 || true
+        # --app-id: que la ventana se agrupe con el icono del Estudio y no
+        # salga como otra app «Rio» en la barra.
+        # Los rio antiguos no tienen --app-id: sin él se lanza igualmente.
+        if rio --help 2>/dev/null | grep -q -- --app-id; then
+            exec rio --app-id "@ESTUDIO_ID@" --title-placeholder "@ESTUDIO_PRODUCTO@" \
+                -e "$TS/bin/ts-estudio"
+        fi
+        exec rio -e "$TS/bin/ts-estudio"
+        ;;
+    *)
+        exec ghostty --class=@ESTUDIO_ID@ --title="@ESTUDIO_PRODUCTO@" \
+            --config-default-files=false --config-file="$TS/config/ghostty/config" \
+            -e "$TS/bin/ts-estudio"
+        ;;
+esac

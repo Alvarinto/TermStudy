@@ -1,0 +1,26 @@
+# TermStudy · yazi (explorador de la pestaña 📚 Apuntes)
+
+[mgr]
+# Carpeta anterior + lista; sin vista previa (el lector está a la derecha).
+ratio = [1, 4, 0]
+sort_by = "natural"
+sort_dir_first = true
+show_hidden = false
+mouse_events = ["click", "scroll"]
+
+[opener]
+leer      = [{ run = "ts-leer %s",      orphan = true, desc = "📖 Leer en Apuntes",       for = "unix" }]
+pdf       = [{ run = "ts-pdf --aqui %s", orphan = true, desc = "📄 Ver aquí (rápido)",    for = "unix" }]
+okular    = [{ run = "ts-externo okular %s",         orphan = true, desc = "📄 Abrir en Okular",       for = "unix" }]
+abrir     = [{ run = "ts-externo xdg-open %s1",      orphan = true, desc = "🖼 Abrir con su programa", for = "unix" }]
+preguntar = [{ run = "ts-preguntar %s", orphan = true, desc = "@ESTUDIO_EMOJI@ Preguntar a Claude",    for = "unix" }]
+dolphin   = [{ run = "ts-externo dolphin --select %s1", orphan = true, desc = "📂 Mostrar en Dolphin", for = "unix" }]
+
+[open]
+# El primero de cada lista es lo que hace el doble clic; el clic derecho
+# enseña todas las opciones.
+prepend_rules = [
+	{ url = "*.md",              use = ["leer", "preguntar", "abrir", "dolphin"] },
+	{ mime = "application/pdf",  use = ["okular", "pdf", "preguntar", "dolphin"] },
+	{ url = "*",                 use = ["abrir", "preguntar", "dolphin"] },
+]

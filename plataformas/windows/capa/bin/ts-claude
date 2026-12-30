@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Claude Code de una pestaña del Estudio (General o una asignatura), Windows.
+- Retoma la última conversación de esa carpeta (cada asignatura tiene la suya).
+- Con --nueva (asignatura recién creada) empieza preparando su CLAUDE.md.
+- En 🏡 General: mientras la persona no tenga perfil propio
+  (datos/perfil-pendiente), arranca /mi-estudio si no hay conversación que
+  retomar; justo después de estrenar perfil (datos/tour-pendiente), /tour.
+- Si Claude se cierra, ofrece volver a abrirlo."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+
+def main() -> int:
+    w.preparar_entorno()
+    cwd = Path.cwd()
+    if not (cwd == w.ESTUDIO or w.ESTUDIO in cwd.parents):
+        os.chdir(w.ESTUDIO if w.ESTUDIO.is_dir() else w.HOME)
+    cwd = Path.cwd()
+    general = cwd == w.ESTUDIO
+    primera = True
+    while True:
+        claude = w.claude()
+        if not claude:
+            print("\x1b[31mNo encuentro Claude Code.\x1b[0m Pídele ayuda a @TEXTOS_INFORMATICO@ 💛")
+        elif primera and sys.argv[1:2] == ["--nueva"] and not (cwd / "CLAUDE.md").exists():
+            subprocess.call([claude, f"/nueva-asignatura {cwd.name}"])
+        elif primera and general and (w.DATOS / "tour-pendiente").exists():
+            (w.DATOS / "tour-pendiente").unlink(missing_ok=True)
+            subprocess.call([claude, "/tour"])
+        elif primera and general and (w.DATOS / "perfil-pendiente").exists():
+            if subprocess.call([claude, "--continue"]) != 0:
+                subprocess.call([claude, "/mi-estudio"])
+        # Sin conversación previa en esta carpeta, --continue no arranca:
+        # entonces se empieza una nueva.
+        elif subprocess.call([claude, "--continue"]) != 0:
+            subprocess.call([claude])
+        primera = False
+        print("\n\x1b[1;33m@ESTUDIO_EMOJI@ Claude se ha cerrado.\x1b[0m "
+              "Pulsa \x1b[1mEnter\x1b[0m para volver a abrirlo.")
+        try:
+            input()
+        except EOFError:
+            return 0
+        print("\x1b[H\x1b[2J", end="", flush=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

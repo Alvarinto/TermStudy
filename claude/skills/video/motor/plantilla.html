@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="ts-video">
+<meta name="ts-linea-escenas" content="<!--ts:linea-->">
+<title><!--ts:titulo--></title>
+<style>
+/*ts:estilo*/
+</style>
+</head>
+<body>
+<main id="reproductor">
+  <header id="cabecera">
+    <div class="rotulos">
+      <span id="asignatura"></span>
+      <h1 id="titulo"><!--ts:titulo--></h1>
+    </div>
+    <span id="donde" aria-live="polite"></span>
+  </header>
+
+  <section id="escena">
+    <div id="marco">
+      <svg id="lienzo" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Animación">
+        <g id="capa-escena"></g>
+        <g id="capa-titulo"></g>
+      </svg>
+      <button id="gran-play" type="button" aria-label="Empezar" hidden>▶</button>
+      <div id="averia" role="alert" hidden>
+        <p>Esta parte no se ha podido dibujar. El resto del vídeo sigue funcionando.</p>
+        <button id="averia-seguir" type="button" class="boton principal">Seguir ▶</button>
+      </div>
+      <div id="final" hidden></div>
+    </div>
+  </section>
+
+  <p id="subtitulo" aria-live="off"></p>
+
+  <footer id="mandos">
+    <button id="play" type="button" aria-label="Reproducir">▶</button>
+    <div id="barra" role="group" aria-label="Capítulos"></div>
+    <span id="reloj">0:00</span>
+    <button id="velocidad" type="button" class="mando" title="Velocidad">1×</button>
+    <button id="voz" type="button" class="mando" aria-pressed="false" title="Leer los subtítulos en voz alta" hidden>🔊</button>
+    <button id="tema" type="button" class="mando" title="Claro u oscuro" aria-label="Cambiar entre claro y oscuro">🌓</button>
+    <button id="pantalla" type="button" class="mando" title="Pantalla completa" aria-label="Pantalla completa">⛶</button>
+  </footer>
+</main>
+<noscript>Para ver el vídeo hace falta tener JavaScript activado en el navegador.</noscript>
+<script>
+/*ts:motor*/
+</script>
+<script>
+/*ts:escenas*/
+</script>
+<script>TSVideo.arrancar();</script>
+</body>
+</html>

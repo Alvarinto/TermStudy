@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# TermStudy · prompt del Estudio (no lee ni escribe el de ~/.config).
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+export STARSHIP_CONFIG="$TS/config/starship.toml"
+export STARSHIP_CACHE="$TS/cache/starship"
+exec "$TS/opt/starship" "$@"

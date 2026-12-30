@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+X-KDE-Priority=TopLevel
+Actions=preguntar;
+
+[Desktop Action preguntar]
+Name=@ESTUDIO_EMOJI@ Preguntar a Claude
+Icon=@ESTUDIO_ICONO@
+Exec=@TS@/bin/ts-preguntar %F

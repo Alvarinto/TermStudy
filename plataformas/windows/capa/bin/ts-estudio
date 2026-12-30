@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Abre el Estudio (Windows): recupera la sesión de Zellij si sigue viva y
+está al día, o crea una nueva con una pestaña por asignatura (ts-layout).
+«Al día» = sus pestañas son las que tocan según las carpetas de ~/Estudio;
+si no, la sesión se vuelve a montar (cada Claude retoma su conversación)."""
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+SESION = "estudio"
+
+
+def main() -> int:
+    w.preparar_entorno()
+    w.ESTUDIO.mkdir(parents=True, exist_ok=True)
+    os.chdir(w.ESTUDIO)
+    zellij = str(w.OPT / "zellij.exe")
+    lineas = w.zellij("list-sessions", "--no-formatting").stdout.splitlines()
+    estado = next((l for l in lineas if l == SESION or l.startswith(SESION + " ")), "")
+    if estado and "EXITED" not in estado:
+        tocan = sorted(subprocess.run(w.estudio("ts-layout", "--nombres"), capture_output=True,
+                                      text=True, encoding="utf-8").stdout.splitlines())
+        hay = sorted(w.pestanas())
+        if not tocan or tocan == hay:
+            return subprocess.call([zellij, "attach", SESION])
+        w.zellij("kill-session", SESION)
+        time.sleep(0.5)
+        estado = "cerrada"
+    if estado:
+        w.zellij("delete-session", SESION)
+    # Layout con las asignaturas actuales; si fallara, la plantilla sin ellas.
+    r = subprocess.run(w.estudio("ts-layout"), capture_output=True, text=True, encoding="utf-8")
+    layout = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "estudio"
+    # Con --session, «--layout» añadiría pestañas a una sesión existente:
+    # --new-session-with-layout siempre crea una nueva.
+    return subprocess.call([zellij, "--session", SESION, "--new-session-with-layout", layout])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

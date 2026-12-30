@@ -1,0 +1,25 @@
+# Hojas sueltas por los bordes: el centro queda libre para leer.
+
+[degradado]
+color = "ansi2"
+fuerza = 0.14
+hacia = "abajo"
+
+[[capa]]
+forma = "hojas"
+color = "ansi2"
+fuerza = 0.24
+sombra = 0.3
+cantidad = 17
+semilla = 11
+tamano = 0.021
+zona = "bordes"
+
+[[capa]]
+forma = "hojas"
+color = "ansi3"
+fuerza = 0.26
+cantidad = 9
+semilla = 29
+tamano = 0.016
+zona = "bordes"

@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Programas del sistema para el perfil, en Windows: no hay repositorios
+oficiales que usar sin permisos de administrador, así que el Estudio no
+instala programas del sistema. Los Rincones y lo demás usan solo lo que
+trae el Estudio (Python con Textual y curses). Módulos de PyPI, sí:
+  ts-sistema estado P…     «P<TAB>no» (nada se ofrece)
+  ts-sistema instalar P…   no se puede: lo explica
+  ts-sistema pip M==V…     módulos de PyPI (versión exacta) en el Python del Estudio"""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+orden, nombres = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
+if orden == "estado":
+    for p in nombres:
+        print(f"{p}\tno")
+    sys.exit(0)
+if orden == "pip" and nombres:
+    for m in nombres:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9.+!_-]+", m):
+            print(f"✗ «{m}» necesita su versión exacta (nombre==versión)", file=sys.stderr)
+            sys.exit(1)
+    r = subprocess.call([w.python(), "-m", "pip", "install", "--quiet",
+                         "--disable-pip-version-check", "--no-warn-script-location", *nombres])
+    if r == 0:
+        print(f"✓ {' '.join(nombres)} (apúntalo en [sistema] pip del perfil)")
+    sys.exit(r)
+print("✗ En Windows el Estudio no instala programas del sistema: usa lo que trae el Estudio "
+      "(Python, Textual, curses) o módulos de PyPI con «ts-sistema pip».", file=sys.stderr)
+sys.exit(1)

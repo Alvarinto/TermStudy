@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Cambia el nombre de una asignatura sin perder nada.
+
+  ts-renombrar-asignatura ACTUAL NUEVO
+      Pregunta con una ventanita y, si se acepta, cierra el Estudio, hace el
+      cambio y lo vuelve a abrir (como «Quitar asignatura»: las pestañas no
+      se tocan en caliente). Lo usa Claude cuando el nombre de la carpeta y
+      el de un examen o trabajo no coinciden.
+  ts-renombrar-asignatura --aplicar ACTUAL NUEVO
+      Solo el cambio (lo lanza la orden anterior, ya con el Estudio cerrado).
+  ts-renombrar-asignatura --fuera ACTUAL NUEVO
+      Cierra el Estudio, hace el cambio y lo vuelve a abrir: en Windows (sin
+      systemd) lo hace un proceso desligado de la sesión.
+
+Además de la carpeta, se lleva:
+- el historial, la memoria y la confianza en la carpeta de Claude Code (van
+  por la ruta de la carpeta: sin esto, la asignatura empezaría de cero y
+  saldría otra vez el diálogo en inglés de «trust this folder»);
+- las casillas marcadas del Repaso (su clave lleva el nombre), los nombres
+  del historial de repaso, la lista de asignaturas ocultas y la cola de
+  «Preguntar a Claude»;
+- el campo «asignatura» de sus exámenes y trabajos (con copia en .copias).
+"""
+
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+ESTUDIO = HOME / "Estudio"
+TS = HOME / ".local/share/termstudy"
+DATOS = TS / "datos"
+CLAUDE = TS / "claude"
+REPASO = DATOS / "repasador"
+
+
+def clave(texto: str) -> str:
+    """La misma que usa repasar para las casillas."""
+    return hashlib.sha1(texto.encode("utf-8")).hexdigest()[:16]
+
+
+def carpeta_de_proyecto(ruta: Path) -> str:
+    """Nombre que da Claude Code a la carpeta de un proyecto: cada carácter que
+    no sea [a-zA-Z0-9] pasa a «-» (contando como JavaScript: un emoji, dos)."""
+    res = []
+    for c in str(ruta):
+        if c.isascii() and c.isalnum():
+            res.append(c)
+        else:
+            res.append("-" * (2 if ord(c) > 0xFFFF else 1))
+    return "".join(res)
+
+
+def nombre_valido(nombre: str) -> str:
+    limpio = nombre.replace("/", "").replace("\\", "").strip().lstrip(".").strip()
+    return limpio
+
+
+def leer_json(ruta: Path, defecto):
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return defecto
+
+
+def escribir_json(ruta: Path, datos, indent=1) -> None:
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    temporal = ruta.with_name(f"{ruta.name}.{os.getpid()}.tmp")
+    temporal.write_text(json.dumps(datos, ensure_ascii=False, indent=indent) + "\n", encoding="utf-8")
+    os.replace(temporal, ruta)     # de un paso: un corte no lo deja a medias
+
+
+def copia(ruta: Path) -> None:
+    ahora = datetime.datetime.now()
+    destino = (ESTUDIO / ".copias" / ahora.strftime("%Y-%m-%d") / ruta.relative_to(ESTUDIO).parent
+               / f"{ruta.stem} ({ahora:%H.%M.%S}){ruta.suffix}")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ruta, destino)
+
+
+def mover_claude(viejo: Path, nuevo: Path) -> None:
+    proyectos = CLAUDE / "projects"
+    de, a = proyectos / carpeta_de_proyecto(viejo), proyectos / carpeta_de_proyecto(nuevo)
+    if de.is_dir():
+        if not a.exists():
+            de.rename(a)
+        else:
+            for f in de.iterdir():
+                destino = a / f.name
+                if not destino.exists():
+                    f.rename(destino)
+    estado = CLAUDE / ".claude.json"
+    datos = leer_json(estado, None)
+    if isinstance(datos, dict) and isinstance(datos.get("projects"), dict):
+        proyectos_json = datos["projects"]
+        if str(viejo) in proyectos_json and str(nuevo) not in proyectos_json:
+            proyectos_json[str(nuevo)] = proyectos_json.pop(str(viejo))
+            escribir_json(estado, datos, indent=2)
+
+
+def mover_repaso(actual: str, nuevo: str, carpeta: Path) -> None:
+    organizador = REPASO / "organizador.json"
+    marcas = leer_json(organizador, None)
+    # Si está dañado (o no se puede leer), no se toca: escribirlo borraría el
+    # progreso de las demás asignaturas.
+    organizador_bien = isinstance(marcas, dict)
+    if not organizador_bien:
+        marcas = {}
+    # Lo que el Repaso recuerda de cada plan (organizador-tareas.json) va por su
+    # ruta relativa: pasa al nombre nuevo, y también las marcas de los títulos
+    # que tenga apuntados (un cambio de título que el Repaso aún no haya visto).
+    tareas = REPASO / "organizador-tareas.json"
+    registro = leer_json(tareas, None)
+    tareas_bien = isinstance(registro, dict)
+    if not tareas_bien:
+        registro = {}
+    for ruta in list(registro):
+        if ruta.startswith(f"{actual}/"):
+            registro[f"{nuevo}/{ruta[len(actual) + 1:]}"] = registro.pop(ruta)
+    for plan in carpeta.rglob("*.json"):
+        datos = leer_json(plan, None)
+        if not isinstance(datos, dict) or datos.get("tipo") not in ("examen", "trabajo"):
+            continue
+        titulo = str(datos.get("titulo") or plan.stem.lstrip("✨ "))
+        titulos = [titulo]
+        recordado = registro.get(plan.relative_to(ESTUDIO).as_posix())
+        if isinstance(recordado, dict):
+            antes = recordado.get("antes")
+            titulos += [t for t in [recordado.get("titulo"), *(antes if isinstance(antes, list) else [])]
+                        if isinstance(t, str)]
+        for t in dict.fromkeys(titulos):
+            juntas = set(marcas.get(clave(f"{nuevo}\n{t}"), []))
+            for a in (actual, datos.get("asignatura") or actual):
+                juntas |= set(marcas.pop(clave(f"{a}\n{t}"), []))
+            if juntas:
+                marcas[clave(f"{nuevo}\n{t}")] = sorted(juntas)
+        if datos.get("asignatura") != nuevo:
+            copia(plan)
+            datos["asignatura"] = nuevo
+            escribir_json(plan, datos, indent=2)
+    if organizador_bien:
+        escribir_json(organizador, marcas)
+    if tareas_bien:
+        escribir_json(tareas, registro)
+
+    historial = REPASO / "historial.json"
+    dias = leer_json(historial, None)
+    if isinstance(dias, dict):
+        for dia in dias.values():
+            if isinstance(dia, dict) and isinstance(dia.get("asignaturas"), list):
+                dia["asignaturas"] = [nuevo if a == actual else a for a in dia["asignaturas"]]
+        escribir_json(historial, dias)
+
+
+def mover_datos(actual: str, nuevo: str) -> None:
+    ocultas = DATOS / "asignaturas-ocultas.txt"
+    if ocultas.is_file():
+        lineas = [nuevo if l.strip() == actual else l for l in ocultas.read_text(encoding="utf-8").splitlines()]
+        ocultas.write_text("".join(f"{l}\n" for l in lineas), encoding="utf-8")
+    cola = DATOS / "adjuntar" / f"{actual}.txt"
+    if cola.is_file():
+        destino = DATOS / "adjuntar" / f"{nuevo}.txt"
+        with open(destino, "a", encoding="utf-8") as f:
+            f.write(cola.read_text(encoding="utf-8"))
+        cola.unlink()
+
+
+def aplicar(actual: str, nuevo: str) -> int:
+    viejo, carpeta = ESTUDIO / actual, ESTUDIO / nuevo
+    if not viejo.is_dir():
+        print(f"No existe la asignatura «{actual}».", file=sys.stderr)
+        return 1
+    if carpeta.exists() and not viejo.samefile(carpeta):
+        print(f"Ya hay una carpeta «{nuevo}».", file=sys.stderr)
+        return 1
+    viejo.rename(carpeta)
+    mover_claude(viejo, carpeta)
+    mover_repaso(actual, nuevo, carpeta)
+    mover_datos(actual, nuevo)
+    print(f"«{actual}» ahora se llama «{nuevo}»")
+    return 0
+
+
+def estudio(programa: str, *args: str) -> list[str]:
+    """Orden para un programa del Estudio (en Windows, scripts de Python)."""
+    if os.name == "nt":
+        return [sys.executable, str(TS / "bin" / programa), *args]
+    return [programa, *args]
+
+
+def fuera(actual: str, nuevo: str) -> int:
+    """Lo mismo que la orden de systemd-run, para Windows."""
+    import time
+    time.sleep(0.8)
+    subprocess.run(["zellij", "kill-session", "estudio"], capture_output=True, check=False)
+    time.sleep(1.5)
+    subprocess.run(["zellij", "delete-session", "estudio"], capture_output=True, check=False)
+    r = subprocess.run(estudio("ts-renombrar-asignatura", "--aplicar", actual, nuevo),
+                       capture_output=True, text=True, check=False)
+    subprocess.run(estudio("ts-notificar", "📝 Asignatura renombrada", (r.stdout + r.stderr).strip()),
+                   check=False)
+    subprocess.Popen(estudio("ts-ventana"), creationflags=0x00000008 | 0x00000200)
+    return 0
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if len(args) == 3 and args[0] == "--fuera":
+        return fuera(args[1], args[2])
+    if len(args) == 3 and args[0] == "--aplicar":
+        return aplicar(args[1], args[2])
+    if len(args) != 2:
+        print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
+        return 2
+    actual, nuevo = args[0], nombre_valido(args[1])
+    if not nuevo or nuevo == actual:
+        print("El nombre nuevo no vale.", file=sys.stderr)
+        return 1
+    if not (ESTUDIO / actual).is_dir():
+        print(f"No existe la asignatura «{actual}».", file=sys.stderr)
+        return 1
+    if (ESTUDIO / nuevo).exists() and not (ESTUDIO / actual).samefile(ESTUDIO / nuevo):
+        print(f"Ya hay una carpeta «{nuevo}».", file=sys.stderr)
+        return 1
+    si = subprocess.run(estudio("ts-dialogo", "si-no", "Cambiar el nombre",
+                         f"¿Cambiar «{actual}» por «{nuevo}»?\n\nNo se pierde nada: apuntes, "
+                         "conversaciones con Claude y repaso pasan al nombre nuevo. El Estudio "
+                         "se cerrará y se abrirá solo.", "Sí, cambiarlo", "Cancelar")).returncode
+    if si != 0:
+        print("No se ha cambiado nada.")
+        return 1
+    if os.name == "nt":
+        # Sin systemd: un proceso desligado de la sesión (no muere con ella).
+        subprocess.Popen(estudio("ts-renombrar-asignatura", "--fuera", actual, nuevo),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=0x00000008 | 0x00000200)
+        print(f"Cambiando «{actual}» por «{nuevo}»: el Estudio se reinicia.")
+        return 0
+    # Fuera de la sesión (systemd): un proceso del Estudio moriría con él.
+    orden = (f'sleep 0.8; zellij kill-session estudio >/dev/null 2>&1; sleep 1.5; '
+             f'zellij delete-session estudio >/dev/null 2>&1; '
+             f'msg="$("$0" --aplicar "$1" "$2" 2>&1)"; ts-notificar "📝 Asignatura renombrada" "$msg"; '
+             f'exec "{TS}/bin/ts-ventana"')
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect",
+                    f"--unit=ts-renombrar-{os.getpid()}", f"--setenv=PATH={os.environ.get('PATH', '')}",
+                    "bash", "-c", orden, str(Path(sys.argv[0]).resolve()), actual, nuevo], check=False)
+    print(f"Cambiando «{actual}» por «{nuevo}»: el Estudio se reinicia.")
+    return 0
+
+
+if __name__ == "__main__":
+    os.environ["PATH"] = f"{TS}/bin{os.pathsep}" + os.environ.get("PATH", "")
+    sys.exit(main())

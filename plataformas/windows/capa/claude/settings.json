@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(ts-perfil:*)",
+      "PowerShell(ts-sistema:*)",
+      "PowerShell(ts-tema:*)",
+      "PowerShell(ts-progreso:*)",
+      "PowerShell(ts-video:*)"
+    ],
+    "deny": [
+      "PowerShell(Remove-Item:*)",
+      "PowerShell(rm:*)",
+      "PowerShell(del:*)",
+      "PowerShell(rmdir:*)",
+      "PowerShell(rd:*)",
+      "PowerShell(erase:*)",
+      "Bash(del:*)",
+      "Bash(rmdir:*)"
+    ]
+  }
+}

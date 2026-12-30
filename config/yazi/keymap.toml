@@ -1,0 +1,8 @@
+# TermStudy · atajos de yazi
+[mgr]
+prepend_keymap = [
+	{ on = "<Enter>", run = "plugin ts-entrar", desc = "Entrar en la carpeta o abrir el archivo" },
+	{ on = "<Backspace>", run = "leave", desc = "Subir a la carpeta anterior" },
+	{ on = "<C-f>", run = "search --via=fd", desc = "🔎 Buscar un archivo por su nombre" },
+	{ on = "<C-t>", run = "search --via=rg", desc = "🔍 Buscar texto dentro de los apuntes" },
+]

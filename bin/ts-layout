@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Genera el layout de Zellij del Estudio con una pestaña por asignatura.
+
+Uso:
+  ts-layout               escribe el layout completo y muestra su ruta
+  ts-layout --una NOMBRE  layout de una sola pestaña (asignatura nueva)
+  ts-layout --pestana CARPETA   nombre de la pestaña de esa carpeta
+  ts-layout --nombres     las pestañas que debería haber ahora
+
+Cada carpeta de ~/Estudio (sin las ocultas) es una asignatura. Su emoji se
+elige por el nombre; para cambiarlo, crea un archivo `.emoji` dentro de la
+carpeta con el emoji que quieras.
+
+En Windows los programas del Estudio son scripts de Python: cada
+`pane command="ts-…"` pasa a ser el Python propio con el script como primer
+argumento, y las rutas van con «/».
+"""
+
+import os
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+HOME = Path.home()
+ESTUDIO = HOME / "Estudio"
+TS = HOME / ".local/share/termstudy"
+PLANTILLA = TS / "config/zellij/layouts/estudio.kdl"
+SALIDA = TS / "cache"
+WINDOWS = os.name == "nt"
+PYTHON = TS / "opt/python/python.exe"
+MARCA = "// @ASIGNATURAS@"
+
+EMOJIS = [
+    (("genet",), "🧬"),
+    (("micolog", "hongo", "fung", "seta"), "🍄"),
+    (("botan", "planta", "vegetal", "flora"), "🌻"),
+    (("zoolog", "animal", "fauna"), "🐾"),
+    (("ecolog", "ambient"), "🌍"),
+    (("microbio", "bacter", "virolog"), "🦠"),
+    (("bioquim", "quimic"), "🧪"),
+    (("celul", "citolog", "histolog", "microscop"), "🔬"),
+    (("fisiolog", "anatom", "medic"), "🫀"),
+    (("evoluc", "paleont"), "🦕"),
+    (("estadist", "matemat", "calculo"), "📊"),
+    (("fisica",), "🧲"),
+    (("marin", "ocean", "acuat"), "🐟"),
+    (("inmun",), "💉"),
+    (("geolog", "edafolog", "suelo"), "🪨"),
+    (("entomolog", "insect"), "🐞"),
+    (("ornitolog", "aves"), "🐦"),
+    (("molecular", "biotec"), "🧫"),
+    (("bioinform", "informat", "programac"), "💻"),
+]
+
+
+def sin_tildes(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", texto.lower())
+                   if unicodedata.category(c) != "Mn")
+
+
+def emoji(carpeta: Path) -> str:
+    propio = carpeta / ".emoji"
+    if propio.is_file():
+        valor = propio.read_text(encoding="utf-8").strip()
+        if valor:
+            return valor
+    nombre = sin_tildes(carpeta.name)
+    for claves, e in EMOJIS:
+        if any(c in nombre for c in claves):
+            return e
+    return "📗"
+
+
+def nombre_pestana(carpeta: Path) -> str:
+    return f"{emoji(carpeta)} {carpeta.name}"
+
+
+OCULTAS = HOME / ".local/share/termstudy/datos/asignaturas-ocultas.txt"
+
+
+def ocultas() -> set[str]:
+    """Asignaturas quitadas con 🗑 cuya carpeta se conservó (sin pestaña)."""
+    try:
+        return {l.strip() for l in OCULTAS.read_text(encoding="utf-8").splitlines() if l.strip()}
+    except OSError:
+        return set()
+
+
+def asignaturas() -> list[Path]:
+    if not ESTUDIO.is_dir():
+        return []
+    fuera = ocultas()
+    return sorted((d for d in ESTUDIO.iterdir()
+                   if d.is_dir() and not d.name.startswith(".") and d.name not in fuera),
+                  key=lambda d: sin_tildes(d.name))
+
+
+def kdl(texto: str) -> str:
+    return '"' + texto.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def barras(ruta: Path | str) -> str:
+    return str(ruta).replace("\\", "/")
+
+
+def panel(programa: str, nombre: str, args: tuple[str, ...] = (), sangria: str = "        ") -> str:
+    """pane command=… de un programa del Estudio (en Windows, con el Python propio)."""
+    if WINDOWS:
+        args = (barras(TS / "bin" / programa), *args)
+        programa = barras(PYTHON)
+    linea = f"{sangria}pane command={kdl(programa)} name={kdl(nombre)}"
+    if not args:
+        return linea
+    lista = " ".join(kdl(a) for a in args)
+    return f"{linea} {{\n{sangria}    args {lista}\n{sangria}}}"
+
+
+def a_windows(texto: str) -> str:
+    """Los `pane command="ts-…" …` de la plantilla (y del Rincón del perfil),
+    con el Python propio delante. Solo las líneas sin bloque propio. La
+    pestaña 🐌 Terminal (un panel sin comando) pasa a ts-shell: PowerShell con
+    el perfil del Estudio."""
+    texto = re.sub(r'^(\s*)pane name="Terminal"\s*$', r'\1pane command="ts-shell" name="Terminal"',
+                   texto, flags=re.M)
+    def cambiar(m: re.Match) -> str:
+        sangria, antes, programa, despues = m.groups()
+        return (f"{sangria}{antes}command={kdl(barras(PYTHON))}{despues} {{\n"
+                f"{sangria}    args {kdl(barras(TS / 'bin' / programa))}\n{sangria}}}")
+    return re.sub(r'^(\s*)(pane\b[^\n{]*?)command="(ts-[\w-]+)"([^\n{]*?)\s*$', cambiar, texto,
+                  flags=re.M)
+
+
+def bloque(carpeta: Path, nueva: bool = False) -> str:
+    return (f"    tab name={kdl(nombre_pestana(carpeta))} cwd={kdl(barras(carpeta))} {{\n"
+            f"{panel('ts-claude', 'Claude · ' + carpeta.name, ('--nueva',) if nueva else ())}\n"
+            f"    }}\n")
+
+
+def plantilla_de_pestanas(texto: str) -> str:
+    """Extrae el bloque default_tab_template { … } de la plantilla."""
+    inicio = texto.index("default_tab_template")
+    abre = texto.index("{", inicio)
+    nivel = 0
+    for i in range(abre, len(texto)):
+        if texto[i] == "{":
+            nivel += 1
+        elif texto[i] == "}":
+            nivel -= 1
+            if nivel == 0:
+                return "    " + texto[inicio:i + 1]
+    raise ValueError("default_tab_template sin cerrar")
+
+
+def main() -> int:
+    texto = PLANTILLA.read_text(encoding="utf-8")
+    if WINDOWS:
+        texto = a_windows(texto)
+    SALIDA.mkdir(parents=True, exist_ok=True)
+
+    if len(sys.argv) == 3 and sys.argv[1] == "--pestana":
+        print(nombre_pestana(Path(sys.argv[2])))
+        return 0
+
+    if len(sys.argv) == 2 and sys.argv[1] == "--nombres":
+        # Las pestañas que debería tener el Estudio ahora mismo.
+        fijas = re.findall(r'^\s*tab name="([^"]+)"', texto, re.M)
+        for n in fijas + [nombre_pestana(c) for c in asignaturas()]:
+            print(n)
+        return 0
+
+    if len(sys.argv) == 3 and sys.argv[1] == "--una":
+        carpeta = ESTUDIO / sys.argv[2]
+        destino = SALIDA / "asignatura-nueva.kdl"
+        destino.write_text("layout {\n" + plantilla_de_pestanas(texto) + "\n"
+                           + bloque(carpeta, nueva=True) + "}\n", encoding="utf-8")
+        print(destino)
+        return 0
+
+    bloques = "".join(bloque(c) for c in asignaturas())
+    destino = SALIDA / "estudio.kdl"
+    destino.write_text(texto.replace(MARCA, bloques.strip() or MARCA), encoding="utf-8")
+    print(destino)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,117 @@
+{
+  "document": {
+    "block_prefix": "\n",
+    "block_suffix": "\n",
+    "color": "7",
+    "margin": 2
+  },
+  "block_quote": {
+    "indent": 1,
+    "indent_token": "┃ ",
+    "color": "8",
+    "italic": true
+  },
+  "paragraph": {},
+  "list": {
+    "level_indent": 2
+  },
+  "heading": {
+    "block_suffix": "\n",
+    "color": "3",
+    "bold": true
+  },
+  "h1": {
+    "prefix": " @ESTUDIO_EMOJI@ ",
+    "suffix": " ",
+    "color": "0",
+    "background_color": "3",
+    "bold": true
+  },
+  "h2": {
+    "prefix": "🌿 ",
+    "color": "3"
+  },
+  "h3": {
+    "prefix": "◆ ",
+    "color": "1"
+  },
+  "h4": {
+    "prefix": "◇ ",
+    "color": "2"
+  },
+  "h5": {
+    "prefix": "· ",
+    "color": "6"
+  },
+  "h6": {
+    "prefix": "· ",
+    "color": "8",
+    "bold": false
+  },
+  "text": {},
+  "strikethrough": {
+    "crossed_out": true
+  },
+  "emph": {
+    "italic": true,
+    "color": "5"
+  },
+  "strong": {
+    "bold": true,
+    "color": "15"
+  },
+  "hr": {
+    "color": "8",
+    "format": "\n   ─────────  @ESTUDIO_EMOJI_SECUNDARIO@  ─────────\n"
+  },
+  "item": {
+    "block_prefix": "• "
+  },
+  "enumeration": {
+    "block_prefix": ". ",
+    "color": "3"
+  },
+  "task": {
+    "ticked": "[✓] ",
+    "unticked": "[ ] "
+  },
+  "link": {
+    "color": "4",
+    "underline": true
+  },
+  "link_text": {
+    "color": "6",
+    "bold": true
+  },
+  "image": {
+    "color": "5",
+    "underline": true
+  },
+  "image_text": {
+    "color": "8",
+    "format": "Imagen: {{.text}} →"
+  },
+  "code": {
+    "prefix": " ",
+    "suffix": " ",
+    "color": "1",
+    "background_color": "0"
+  },
+  "code_block": {
+    "color": "7",
+    "margin": 2
+  },
+  "table": {
+    "color": "7"
+  },
+  "definition_list": {},
+  "definition_term": {
+    "color": "3",
+    "bold": true
+  },
+  "definition_description": {
+    "block_prefix": "\n🔬 "
+  },
+  "html_block": {},
+  "html_span": {}
+}

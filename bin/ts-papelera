@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Manda archivos o carpetas a la Papelera (recuperables). Nunca borra:
+# si no hay forma de usar la Papelera, falla y no toca nada.
+#   ts-papelera RUTA…
+[[ $# -gt 0 ]] || exit 0
+if command -v gio >/dev/null; then
+    exec gio trash -- "$@"
+elif command -v kioclient >/dev/null; then
+    exec kioclient move "$@" trash:/
+elif command -v trash-put >/dev/null; then
+    exec trash-put -- "$@"
+fi
+echo "No encuentro cómo usar la Papelera (gio, kioclient o trash-put)." >&2
+exit 1

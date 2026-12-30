@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Abre un PDF (Windows): siempre en el visor de PDF de Windows (Edge u otro),
+que deja buscar, subrayar y anotar. Dentro del terminal no se puede: los
+terminales de Windows no pintan imágenes como el de Linux.
+  ts-pdf [--aqui] archivo.pdf"""
+
+import os
+import sys
+from pathlib import Path
+
+args = [a for a in sys.argv[1:] if a != "--aqui"]
+if args:
+    os.startfile(str(Path(args[0]).resolve()))  # noqa: S606 (Windows)

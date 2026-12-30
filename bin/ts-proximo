@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Próximo examen, en una línea, para el panel del Gestor.
+
+  ts-proximo [asignatura]
+En la pestaña de una asignatura, su próximo examen (si no tiene, el más
+cercano de todos). Nada si no hay exámenes por delante o si se eligió no
+verlo en el panel (~/.local/share/termstudy/datos/panel-examen ≠ «si»).
+"""
+
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+ESTUDIO = Path.home() / "Estudio"
+OPCION = Path.home() / ".local/share/termstudy/datos/panel-examen"
+
+
+def examenes():
+    hoy = dt.date.today()
+    for ruta in ESTUDIO.glob("*/Organizador/*.json"):
+        try:
+            datos = json.loads(ruta.read_text(encoding="utf-8"))
+            if datos.get("tipo") != "examen":
+                continue
+            fecha = dt.date.fromisoformat(str(datos.get("fecha"))[:10])
+        except (OSError, ValueError, AttributeError):
+            continue
+        if fecha >= hoy:
+            # La carpeta manda (como en el Repaso): así coincide con la pestaña
+            # aunque el campo «asignatura» del JSON esté escrito de otra forma.
+            yield (fecha - hoy).days, str(datos.get("titulo") or ruta.stem), ruta.parent.parent.name
+
+
+def main():
+    try:
+        if OPCION.read_text(encoding="utf-8").strip() != "si":
+            return
+    except OSError:
+        return
+    todos = sorted(examenes())
+    asignatura = sys.argv[1] if len(sys.argv) > 1 else ""
+    suyos = [e for e in todos if e[2] == asignatura]
+    elegido = (suyos or todos or [None])[0]
+    if elegido is None:
+        return
+    dias, titulo, asig = elegido
+    cuando = "¡es hoy!" if dias == 0 else "¡mañana!" if dias == 1 else f"en {dias} días"
+    print(f"📅 {titulo} · {asig} · {cuando}")
+
+
+if __name__ == "__main__":
+    main()

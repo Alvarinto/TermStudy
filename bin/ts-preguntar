@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""«Preguntar a Claude» sobre uno o varios archivos.
+
+Lo usan el menú del clic derecho de Dolphin, el explorador del Estudio y el
+botón 📎 del Gestor. Deja los archivos en la cola de la pestaña que toca
+(la de su asignatura, o General) y salta a ella; el mod del Gestor los
+recoge y los pone en el cuadro de escribir de Claude.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+TS = HOME / ".local/share/termstudy"
+ESTUDIO = HOME / "Estudio"
+COLAS = TS / "datos/adjuntar"
+
+
+def cola_de(ruta: Path) -> str:
+    """Nombre de la cola: la carpeta de la asignatura, o «_general»."""
+    try:
+        partes = ruta.relative_to(ESTUDIO).parts
+    except ValueError:
+        return "_general"
+    if len(partes) > 1 and (ESTUDIO / partes[0]).is_dir() and not partes[0].startswith("."):
+        return partes[0]
+    return "_general"
+
+
+def estudio(programa: str, *args: str) -> list[str]:
+    """Orden para un programa del Estudio (en Windows, scripts de Python)."""
+    if os.name == "nt":
+        return [sys.executable, str(TS / "bin" / programa), *args]
+    return [programa, *args]
+
+
+def zellij(*args: str) -> str:
+    try:
+        return subprocess.run(["zellij", "--session", "estudio", "action", *args],
+                              capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def saltar_a(cola: str) -> None:
+    if cola == "_general":
+        prefijo = "🏡 General"
+    else:
+        prefijo = subprocess.run(estudio("ts-layout", "--pestana", str(ESTUDIO / cola)),
+                                 capture_output=True, text=True).stdout.strip()
+    try:
+        pestanas = json.loads(zellij("list-tabs", "--json") or "[]")
+    except ValueError:
+        return
+    for t in pestanas:
+        if t.get("name", "").startswith(prefijo):
+            zellij("go-to-tab-by-id", str(t["tab_id"]))
+            return
+
+
+def main() -> int:
+    rutas = [Path(a).expanduser().resolve() for a in sys.argv[1:] if a]
+    if not rutas:
+        return 0
+    COLAS.mkdir(parents=True, exist_ok=True)
+    cola = cola_de(rutas[0])
+    with open(COLAS / f"{cola}.txt", "a", encoding="utf-8") as f:
+        for r in rutas:
+            f.write(str(r) + "\n")
+
+    vivo = "estudio" in subprocess.run(["zellij", "list-sessions", "--short"],
+                                       capture_output=True, text=True).stdout.split()
+    if vivo:
+        saltar_a(cola)
+    else:
+        # El Estudio estaba cerrado: se abre y recogerá el archivo al arrancar.
+        if os.name == "nt":
+            subprocess.Popen(estudio("ts-ventana"), stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=0x00000008 | 0x00000200)
+        else:
+            subprocess.Popen(["systemd-run", "--user", "--quiet", "--collect",
+                              str(TS / "bin/ts-ventana")],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    nombres = ", ".join(r.name for r in rutas)
+    subprocess.run(estudio("ts-notificar", "@ESTUDIO_EMOJI@ Enviado a Claude",
+                           f"{nombres}\nEscribe tu pregunta en el Estudio."),
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+if __name__ == "__main__":
+    os.environ["PATH"] = f"{TS}/bin{os.pathsep}" + os.environ.get("PATH", "")
+    sys.exit(main())

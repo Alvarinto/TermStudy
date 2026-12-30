@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Explorador de archivos (yazi) de 📚 Apuntes, Windows. Espera a que el panel
+tenga tamaño (al arrancar la sesión a veces aún no lo tiene) y, si se
+cierra, vuelve a abrirse solo."""
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+w.preparar_entorno()
+os.chdir(w.ESTUDIO if w.ESTUDIO.is_dir() else w.HOME)
+os.environ["XDG_STATE_HOME"] = str(w.TS / "estado")
+while True:
+    w.esperar_tamano()
+    subprocess.call([str(w.OPT / "yazi.exe")])
+    time.sleep(0.5)

@@ -1,0 +1,107 @@
+# ── TermStudy · valores por defecto del perfil (esquema 1) ─────────────
+# Este archivo es el CONTRATO del perfil: todas las claves que existen y su
+# valor si el perfil no dice nada. Un perfil (perfiles/<nombre>/perfil.toml,
+# o perfil/perfil.toml en un fork) solo pone lo que cambia.
+#
+# Cada clave se usa en las plantillas de la base como @SECCION_CLAVE@:
+# persona.nombre → @PERSONA_NOMBRE@, estudio.emoji → @ESTUDIO_EMOJI@…
+# Los valores no pueden llevar comillas (" '), barra invertida, $ ni `
+# (acaban dentro de scripts y de JSON).
+#
+# Compatibilidad: una clave nueva siempre llega con su valor aquí, así que
+# un perfil antiguo sigue funcionando. Si alguna vez hay que cambiar algo de
+# forma incompatible, sube `esquema` y tools/perfil.py migra solo.
+
+esquema = 1
+
+[perfil]
+nombre = "ejemplo"
+
+[persona]
+# Cómo se llama quien usa el Estudio (Claude le llama así).
+nombre = "Alex"
+# Qué estudia, para frases como «un tema de @PERSONA_ESTUDIOS@».
+estudios = "Historia"
+# Para los ejemplos de Claude, cuando vengan a cuento.
+intereses = "la música y los viajes"
+# Plan de Claude (Pro, Max…): Claude lo tiene en cuenta al recomendar modelo.
+plan = "Pro"
+# Cómo concuerdan las palabras al hablarle: femenino («estás lista»),
+# masculino («estás listo») o neutro (frases sin marca de género).
+trato = "neutro"
+
+[estudio]
+# Nombre de la app: ventana, menú, notificaciones y barra de estado.
+producto = "TermStudy"
+# Identificador de la app (nombre del .desktop y clase de la ventana).
+id = "es.termstudy.estudio"
+# Icono: assets/icono/<icono>-<lado>.png (32, 48, 64, 128, 256 y 512).
+icono = "termstudy"
+descripcion = "Estudia con Claude en tu propio rincón"
+categorias = "Education;"
+palabras = "estudio;claude;apuntes;terminal;"
+# Emoji de la marca (prompt, títulos, avisos) y uno secundario (errores del
+# prompt, separadores). Mejor emojis anchos: nada con VS16 (ver CLAUDE.md).
+emoji = "🌱"
+emoji_secundario = "🍃"
+# Guía de bienvenida que se pone en ~/Estudio.
+guia = "🌱 Empieza aquí.md"
+
+[claude]
+idioma = "español de España"
+# Nombre del output style (su archivo va en claude/output-styles/).
+estilo = "Compañía de estudio"
+# Valores iniciales: luego se cambian desde el panel y se respetan.
+modelo = "sonnet"
+esfuerzo = "medium"
+
+[textos]
+# Barra de abajo de Zellij: «<perdido> pulsa ❓ encima de donde escribes…»
+perdido = "¿no sabes qué hacer?"
+# A quién pedir ayuda si algo se rompe («Pídele ayuda a <informatico>»). No lo
+# pregunta /mi-estudio: lo pone a mano quien prepara un perfil para otra persona.
+informatico = "alguien de confianza que sepa de ordenadores"
+# Al terminar un plan o un test sin fallos.
+elogio = "¡Así se hace!"
+# Sugerencia en el cuadro de escribir vacío.
+sugerencia = "¿Qué estudiamos hoy?"
+# Nombre del panel de Claude (reloj, pomodoro, botones…): título de sus
+# avisos y de su botón. No es la pestaña 🌿 Rincón.
+gestor_titulo = "Gestor"
+# Qué hay en la pestaña 🌿 Rincón (para Claude y para la ayuda).
+rincon_claude = "un rincón tranquilo con un reloj grande para descansar"
+rincon_ayuda = "Para descansar: un reloj grande y un consejo de estudio"
+# El comando /dato y la franja de encima del cuadro de escribir.
+dato = "Un consejo de estudio"
+# Ejemplos de emojis de asignaturas en la ayuda.
+emojis_asignaturas = "🧬 📊 📗"
+
+[panel]
+# Botones de skills del panel, separados por comas. Los de «skills» se ven
+# siempre; los de «mas» van en el grupo plegable «➕ Más». Una skill propia
+# del perfil puede traer etiqueta: «supuesto=🚒 Supuesto». Son los de partida:
+# la persona los cambia con 🔧 Botones (datos/panel.json) y se respeta.
+skills = "resumir, esquema, explicar, test, flashcards, examen"
+mas = "glosario, notebooklm, trabajo, digitalizar, ejercicios, mi-estudio"
+
+[fondo]
+# Imagen de fondo muy suave detrás del texto de la ventana del Estudio: vacío =
+# fondo liso; «colinas», «olas» u «hojas» (recetas/fondos/). Solo es el de
+# partida: se cambia con /fondo o «ts-tema --fondo», y eso se respeta.
+receta = ""
+
+[repaso]
+# Casillas de los planes de exámenes y trabajos: cuadro (⬜ ✅), clasico,
+# circulo, estrella, brote, o dos símbolos del mismo ancho separados por un
+# espacio («🌑 🌕»). Cada cual puede cambiarlo en el Repaso (☑ Casillas).
+casillas = "cuadro"
+
+[sistema]
+# Paquetes extra que necesita el perfil (nombres genéricos separados por
+# espacios; el adaptador de cada distribución los traduce). P. ej. el
+# Rincón con un bonsái animado necesita «cbonsai».
+paquetes = ""
+# Módulos de Python de PyPI, con su versión exacta («pyfiglet==1.0.2»,
+# separados por espacios). Van a un entorno propio (opt/python) que usa
+# ts-python; nunca al Python del sistema.
+pip = ""

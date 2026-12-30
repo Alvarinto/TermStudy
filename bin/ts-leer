@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Abre un apunte en el visor de la pestaña 📚 Apuntes.
+#   ts-leer archivo.md            lo abre y salta a la pestaña Apuntes
+#   ts-leer --quieto archivo.md   lo abre sin cambiar de pestaña
+# Lo usan el explorador (al abrir un .md) y el mod (al terminar un turno).
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+export MADO_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/termstudy-apuntes.sock"
+VISOR="${XDG_RUNTIME_DIR:-/tmp}/termstudy-visor"
+
+saltar=1
+if [[ "${1:-}" == "--quieto" ]]; then
+    saltar=0
+    shift
+fi
+[[ $# -gt 0 ]] || exit 0
+archivo="$(realpath "$1")"
+
+# Deja anotado el último archivo pedido (escritura atómica): si mado se cae,
+# ts-apuntes sabe cuál fue, también cuando se abrió por el socket.
+apuntar_actual() {
+    printf '%s' "$archivo" > "$VISOR.actual.$$" && mv -f "$VISOR.actual.$$" "$VISOR.actual"
+}
+
+modo="$(cat "$VISOR.modo" 2>/dev/null)"
+# El visor está vivo si su bucle (ts-apuntes) sigue en marcha.
+bucle=0
+[[ -f "$VISOR.bucle" ]] && kill -0 "$(cat "$VISOR.bucle")" 2>/dev/null && bucle=1
+
+if [[ "$modo" == "md" && -S "$MADO_SOCKET" ]] \
+    && { apuntar_actual; timeout 3 mado --remote open "$archivo" >/dev/null 2>&1; }; then
+    :
+elif [[ $bucle == 1 ]]; then
+    # mado no contesta (o el visor enseña un PDF o un aviso): se le pide al
+    # bucle que vuelva a los apuntes con este archivo. Si se pidió en
+    # silencio y está con un PDF, se deja como está.
+    [[ $saltar == 1 || "$modo" != "pdf" ]] || exit 0
+    apuntar_actual
+    printf '%s' "$archivo" > "$VISOR.md"
+    pid="$(cat "$VISOR.pid" 2>/dev/null)"
+    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null
+elif [[ $saltar == 1 ]]; then
+    # Sin el visor del Estudio, se abre en uno propio.
+    exec mado "$archivo"
+fi
+
+if [[ $saltar == 1 && -n "${ZELLIJ:-}" ]]; then
+    zellij action go-to-tab-name "📚 Apuntes" >/dev/null 2>&1
+fi

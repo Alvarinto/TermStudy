@@ -1,0 +1,29 @@
+# El brote de la base como dibujo de perfil: punto de partida para un icono
+# propio (ts-perfil icono fuentes/icono.toml). 16 filas de 16 caracteres;
+# «.» es transparente y cada letra es un color: rgb para el icono (PNG) y
+# ansi (0-15) para el logo de la bienvenida de la terminal.
+dibujo = [
+    "................",
+    "...hhh....hhh...",
+    "..hHHhh..hhHHh..",
+    "..hHhhhhhhhhHh..",
+    "...hhhhtthhhh...",
+    ".....hhtthh.....",
+    ".......tt.......",
+    ".......tt.......",
+    ".......tt.......",
+    "...MMMMMMMMMM...",
+    "...mmmmmmmmmm...",
+    "....mmmmmmmm....",
+    "....mmmmmmmm....",
+    ".....mmmmmm.....",
+    ".....mmmmmm.....",
+    "................",
+]
+
+[colores]
+h = { rgb = "#6aa84f", ansi = 2 }
+H = { rgb = "#a9d278", ansi = 10 }
+t = { rgb = "#4f7a2c", ansi = 2 }
+m = { rgb = "#bf6a40", ansi = 3 }
+M = { rgb = "#964e2e", ansi = 1 }

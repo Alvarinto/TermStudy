@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "language": "@CLAUDE_IDIOMA@",
+  "theme": "custom:termstudy",
+  "tui": "fullscreen",
+  "model": "@CLAUDE_MODELO@",
+  "effortLevel": "@CLAUDE_ESFUERZO@",
+  "outputStyle": "@CLAUDE_ESTILO@",
+  "spinnerTipsEnabled": false,
+  "showTurnDuration": false,
+  "spinnerVerbs": {
+    "mode": "replace",
+    "verbs": [
+      "Pensando",
+      "Leyendo los apuntes",
+      "Subrayando",
+      "Ordenando ideas",
+      "Haciendo un esquema",
+      "Buscando ejemplos",
+      "Repasando",
+      "Atando cabos",
+      "Consultando el temario",
+      "Preparando flashcards",
+      "Pasando a limpio",
+      "Tomando notas",
+      "Hilando el tema",
+      "Buscando la fuente",
+      "Comprobando datos",
+      "Afilando el lápiz",
+      "Abriendo el libro",
+      "Poniendo títulos",
+      "Resumiendo",
+      "Dándole vueltas"
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "\"@PY@\" \"@TS@/claude/termstudy/statusline.py\"",
+    "padding": 0,
+    "refreshInterval": 30
+  },
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [
+      "Read(~/Estudio/**)",
+      "WebSearch",
+      "WebFetch",
+      "Read(~/.local/share/termstudy/base/**)",
+      "Read(~/.local/share/termstudy/perfil/**)",
+      "Read(~/.local/share/termstudy/cache/**)",
+      "Bash(ts-perfil:*)",
+      "Bash(ts-sistema:*)",
+      "Bash(ts-tema:*)",
+      "Bash(ts-progreso:*)",
+      "Bash(ts-video:*)"
+    ],
+    "deny": [
+      "Bash(rm:*)",
+      "Bash(sudo:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"@PY@\" \"@TS@/claude/termstudy/permisos-estudio.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

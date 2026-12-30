@@ -1,0 +1,35 @@
+# ── TermStudy · Rio ────────────────────────────────────────────────────
+# Solo la usa la ventana del Estudio (ts-ventana la abre con
+# RIO_CONFIG_HOME apuntando aquí): la config de Rio del usuario no se lee
+# ni se toca. Se recarga sola al cambiar.
+
+# Paleta: cambia sola con el modo claro/oscuro del escritorio. ts-tema copia
+# el tema elegido con 🎨 en themes/estudio-claro.toml y estudio-oscuro.toml.
+confirm-before-quit = false
+copy-on-select = true
+hide-mouse-cursor-when-typing = true
+padding = [14, 18]
+
+[adaptive-theme]
+light = "estudio-claro"
+dark = "estudio-oscuro"
+
+[fonts]
+size = 17
+family = "BlexMono Nerd Font"
+
+[window]
+mode = "Maximized"
+opacity = 0.97
+
+[title]
+content = "@ESTUDIO_PRODUCTO@"
+placeholder = "@ESTUDIO_EMOJI@"
+
+[cursor]
+shape = "beam"
+blinking = true
+
+# Sin pestañas propias de Rio: las pestañas son las de Zellij.
+[navigation]
+mode = "Plain"

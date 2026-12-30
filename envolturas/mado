@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# TermStudy · lector de apuntes con la configuración del Estudio.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+exec "$TS/opt/mado" -config "$TS/config/mado/config.toml" "$@"

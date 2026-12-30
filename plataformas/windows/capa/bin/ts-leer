@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Abre un apunte en el visor de 📚 Apuntes (Windows).
+  ts-leer archivo.md            lo abre y salta a la pestaña Apuntes
+  ts-leer --quieto archivo.md   lo abre sin cambiar de pestaña
+Deja el pedido a ts-apuntes (cache/visor/pedido.md). Fuera del Estudio, lo
+abre con el programa de Windows para ese tipo de archivo."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    saltar = True
+    if args[:1] == ["--quieto"]:
+        saltar, args = False, args[1:]
+    if not args:
+        return 0
+    archivo = Path(args[0]).resolve()
+    if not os.environ.get("ZELLIJ") and not os.environ.get("ZELLIJ_SESSION_NAME"):
+        if saltar:
+            os.startfile(str(archivo))  # noqa: S606 (Windows)
+        return 0
+    w.escribir(w.VISOR / "pedido.md", str(archivo))
+    if saltar:
+        w.zellij("action", "go-to-tab-name", "📚 Apuntes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""❓ Ayuda del Estudio: una pestaña por app, todo con el ratón.
+
+Lee los Markdown de ~/.local/share/termstudy/datos/ayuda/NN-clave.md (la primera
+línea `# <emoji> <Título>` es el nombre de la pestaña).
+
+  ts-ayuda [clave]          la ayuda aquí mismo (en la pestaña de esa clave)
+  ts-ayuda --abrir [clave]  salta a la pestaña 🐌 Terminal y la abre
+                              flotando encima (botón ❓ del Gestor)
+Claves: basico, claude, archivos, lector, pdf, repaso, rincon, capturas,
+digitalizar, sistema, terminal (vale también el principio: «pdf», «dig»…).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+AYUDA = Path.home() / ".local/share/termstudy/datos/ayuda"
+TERMINAL = "🐌 Terminal"
+OS_RELEASE = Path("/etc/os-release")
+
+ESCRITORIOS = {
+    "kde": "KDE Plasma", "gnome": "GNOME", "x-cinnamon": "Cinnamon", "cinnamon": "Cinnamon",
+    "xfce": "Xfce", "mate": "MATE", "lxqt": "LXQt", "budgie": "Budgie", "cosmic": "COSMIC",
+    "pantheon": "Pantheon", "hyprland": "Hyprland", "sway": "Sway", "i3": "i3", "niri": "niri",
+}
+GESTORES = (  # (ID u otro ID_LIKE, programa)
+    (("arch", "cachyos", "manjaro", "endeavouros"), "pacman"),
+    (("fedora", "rhel", "centos"), "dnf"),
+    (("debian", "ubuntu", "linuxmint"), "apt"),
+    (("opensuse", "suse"), "zypper"),
+)
+
+
+def datos_equipo() -> dict[str, str]:
+    """Qué es este ordenador, para que la ayuda no diga cosas que no son."""
+    if os.name == "nt":
+        return {"kde": "", "SISTEMA": "Windows", "PAQUETES": "winget", "ESCRITORIO": "Windows",
+                "ARCHIVOS": "el Explorador de archivos", "VISOR_PDF": "tu visor de PDF",
+                "TIENDA": "Microsoft Store"}
+    os_rel: dict[str, str] = {}
+    try:
+        for linea in OS_RELEASE.read_text(encoding="utf-8").splitlines():
+            clave, igual, valor = linea.partition("=")
+            if igual:
+                os_rel[clave.strip()] = valor.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    ids = {os_rel.get("ID", "").lower(), *os_rel.get("ID_LIKE", "").lower().split()}
+    paquetes = next((g for nombres, g in GESTORES if ids & set(nombres)), "")
+    trozos = [t.lower() for t in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":") if t]
+    kde = "kde" in trozos
+    escritorio = next((ESCRITORIOS[t] for t in trozos if t in ESCRITORIOS),
+                      os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")[0] or "tu escritorio")
+    if kde and shutil.which("plasma-discover"):
+        tienda = "Discover"
+    elif shutil.which("gnome-software"):
+        tienda = "Software"
+    else:
+        tienda = "la tienda de programas"
+    return {
+        "kde": "si" if kde else "",
+        "SISTEMA": " ".join(x for x in (os_rel.get("NAME"), os_rel.get("VERSION_ID")) if x) or "Linux",
+        "PAQUETES": paquetes or "el gestor de paquetes",
+        "ESCRITORIO": escritorio,
+        "ARCHIVOS": "Dolphin" if kde else "el gestor de archivos",
+        "VISOR_PDF": "Okular" if kde else "tu visor de PDF",
+        "TIENDA": tienda,
+    }
+
+
+def adaptar(texto: str, equipo: dict[str, str]) -> str:
+    """Sustituye {{MARCADORES}} y quita lo que no vale para este equipo.
+
+    `<!-- si:kde -->` … `<!-- fin -->` (o `si:otro`) para bloques y
+    `<!--kde-->` / `<!--otro-->` al final de una línea suelta.
+    """
+    kde = bool(equipo["kde"])
+    salida, ocultar = [], False
+    for linea in texto.splitlines():
+        marca = linea.strip()
+        if marca in ("<!-- si:kde -->", "<!-- si:otro -->"):
+            ocultar = (marca == "<!-- si:kde -->") != kde
+            continue
+        if marca == "<!-- fin -->":
+            ocultar = False
+            continue
+        if ocultar:
+            continue
+        if "<!--kde-->" in linea or "<!--otro-->" in linea:
+            if ("<!--kde-->" in linea) != kde:
+                continue
+            linea = linea.replace("<!--kde-->", "").replace("<!--otro-->", "").rstrip()
+        salida.append(linea)
+    resultado = "\n".join(salida)
+    for clave, valor in equipo.items():
+        resultado = resultado.replace("{{" + clave + "}}", valor)
+    return resultado + "\n"
+
+
+def secciones() -> list[tuple[str, str, str]]:
+    """(clave, título, texto) en orden."""
+    lista = []
+    equipo = datos_equipo()
+    for ruta in sorted(AYUDA.glob("*.md")):
+        texto = adaptar(ruta.read_text(encoding="utf-8"), equipo)
+        primera, _, resto = texto.partition("\n")
+        titulo = primera.lstrip("# ").strip() or ruta.stem
+        clave = ruta.stem.split("-", 1)[-1]
+        lista.append((clave, titulo, resto.lstrip("\n")))
+    return lista
+
+
+def buscar_clave(lista, pedida: str) -> int:
+    pedida = pedida.lower().strip()
+    for i, (clave, titulo, _) in enumerate(lista):
+        if clave == pedida or clave.startswith(pedida) or pedida in titulo.lower():
+            return i
+    return 0
+
+
+def yo() -> list[str]:
+    """Este mismo programa (en Windows, un script que lanza el Python propio)."""
+    ruta = str(Path(sys.argv[0]).resolve())
+    return [sys.executable, ruta] if os.name == "nt" else [ruta]
+
+
+def abrir_flotando(clave: str) -> int:
+    """Desde un botón: a la pestaña de la terminal y la ayuda encima."""
+    if not os.environ.get("ZELLIJ") and not os.environ.get("ZELLIJ_SESSION_NAME"):
+        return subprocess.call(yo() + [clave])
+    subprocess.call(["zellij", "action", "go-to-tab-name", TERMINAL])
+    orden = yo() + ([clave] if clave else [])
+    return subprocess.call([
+        "zellij", "action", "new-pane", "--floating", "--close-on-exit",
+        "--name", "❓ Ayuda", "--width", "88%", "--height", "88%",
+        "--x", "6%", "--y", "5%", "--"] + orden)
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if args and args[0] == "--abrir":
+        return abrir_flotando(args[1] if len(args) > 1 else "")
+
+    lista = secciones()
+    if not lista:
+        print("No encuentro la ayuda en", AYUDA)
+        return 1
+    inicial = buscar_clave(lista, args[0]) if args else 0
+
+    from textual.app import App, ComposeResult
+    from textual.binding import Binding
+    from textual.containers import Horizontal, VerticalScroll
+    from textual.widgets import (Button, ContentSwitcher, Markdown, OptionList,
+                                 Static)
+    from textual.widgets.option_list import Option
+
+    from textual.widgets._markdown import MarkdownFence
+
+    if ":ansi" not in MarkdownFence.DEFAULT_CSS and "_block" in MarkdownFence.__dict__:
+        # Textual antiguo: pinta el código sobre un fondo RGB calculado (gris) y no
+        # admite fondos ANSI. Con el fondo «default» del terminal se lee en claro y oscuro.
+        from rich.syntax import Syntax
+
+        def _bloque(self):
+            return Syntax(self.code, lexer=self.lexer, word_wrap=False,
+                          indent_guides=self._markdown.code_indent_guides, padding=(1, 2),
+                          theme=self.theme, background_color="default")
+        MarkdownFence._block = _bloque
+
+    class Pagina(Markdown):
+        # Resaltado del código con los colores ANSI del terminal (los temas
+        # normales de Pygments traen colores RGB que no cambian con el modo).
+        code_dark_theme = "ansi_dark"
+        code_light_theme = "ansi_light"
+
+    class Ayuda(App):
+        TITLE = "Ayuda"
+        BINDINGS = [Binding("escape,q", "quit", "Cerrar")]
+        CSS = """
+        #barra { height: 1; padding: 0 1; }
+        #titulo { width: 1fr; text-style: bold; color: ansi_yellow; }
+        #cerrar { min-width: 12; height: 1; border: none; margin: 0; }
+        /* Desactivados: sin mezcla RGB de opacidad (Textual 4) */
+        Button:disabled { background: ansi_default; color: ansi_white; text-style: italic; text-opacity: 100%; opacity: 100%; }
+        /* Botones de color: el texto en el tono del fondo (ANSI 0) se lee sobre cualquier acento */
+        Button.-primary { background: ansi_blue; color: ansi_black; }
+        Button.-primary:hover { background: ansi_bright_blue; color: ansi_black; text-style: bold; }
+        Button.-primary:disabled { background: ansi_blue; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-success { background: ansi_green; color: ansi_black; }
+        Button.-success:hover { background: ansi_bright_green; color: ansi_black; text-style: bold; }
+        Button.-success:disabled { background: ansi_green; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-error { background: ansi_red; color: ansi_black; }
+        Button.-error:hover { background: ansi_bright_red; color: ansi_black; text-style: bold; }
+        Button.-error:disabled { background: ansi_red; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-warning { background: ansi_yellow; color: ansi_black; }
+        Button.-warning:hover { background: ansi_bright_yellow; color: ansi_black; text-style: bold; }
+        Button.-warning:disabled { background: ansi_yellow; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        #cuerpo { height: 1fr; }
+        #indice { width: 26; height: 1fr; border: round ansi_bright_black; }
+        #indice:focus { border: round ansi_yellow; }
+        /* Sección que se está leyendo (con y sin el foco): se ve siempre */
+        #indice > .option-list--option-highlighted {
+            color: ansi_yellow; background: ansi_black; text-style: bold;
+        }
+        #indice:focus > .option-list--option-highlighted {
+            color: ansi_black; background: ansi_yellow; text-style: bold;
+        }
+        ContentSwitcher { width: 1fr; height: 1fr; }
+        .pagina { padding: 0 2; border: round ansi_yellow; height: 1fr;
+                  scrollbar-color: ansi_yellow; scrollbar-color-hover: ansi_bright_yellow;
+                  scrollbar-background: ansi_black; }
+        Markdown { margin: 0; background: ansi_default; color: ansi_default; }
+        /* Tablas, código y citas sin fondos propios (en las Textual antiguas salían
+           en gris oscuro con el texto oscuro): el del terminal, y solo ANSI. */
+        MarkdownTable, MarkdownTableContent, MarkdownBlockQuote,
+        MarkdownBullet, MarkdownParagraph, MarkdownBlock {
+            background: ansi_default; color: ansi_default;
+        }
+        /* `código` en línea: en Textual 5-7 trae colores RGB propios */
+        MarkdownBlock > .code_inline { background: ansi_default; color: ansi_yellow; text-style: bold; }
+        MarkdownFence { background: ansi_default; color: ansi_default; border: round ansi_bright_black; }
+        MarkdownTable { border: round ansi_bright_black; }
+        MarkdownTableContent > .header { color: ansi_yellow; text-style: bold; }
+        .option-list--option-hover { background: ansi_black; color: ansi_default; }
+        MarkdownH1, MarkdownH2, MarkdownH3 {
+            color: ansi_yellow; text-style: bold; background: transparent;
+            border: none; content-align: left middle; margin: 1 0 0 0;
+        }
+        MarkdownH3 { color: ansi_green; }
+        """
+
+        def __init__(self) -> None:
+            super().__init__(ansi_color=True)
+
+        def compose(self) -> ComposeResult:
+            with Horizontal(id="barra"):
+                yield Static("❓ Ayuda del Estudio · elige a la izquierda · rueda para leer",
+                             id="titulo")
+                yield Button("✕ Cerrar", id="cerrar", variant="error")
+            with Horizontal(id="cuerpo"):
+                yield OptionList(*[Option(titulo, id=f"o{i}")
+                                   for i, (_, titulo, _) in enumerate(lista)], id="indice")
+                with ContentSwitcher(initial=f"s{inicial}", id="paginas"):
+                    for i, (_, _, texto) in enumerate(lista):
+                        with VerticalScroll(id=f"s{i}", classes="pagina"):
+                            yield Pagina(texto)
+
+        def on_mount(self) -> None:
+            # Colores ANSI del terminal: «textual-ansi» en las versiones antiguas de
+            # Textual y «ansi-dark» en las nuevas (Arch trae la 8). ANSI 0 = fondo.
+            self.theme = next((n for n in ("textual-ansi", "ansi-dark") if n in self.available_themes), self.theme)
+            indice = self.query_one("#indice", OptionList)
+            indice.highlighted = inicial
+
+        def on_option_list_option_highlighted(self, evento: OptionList.OptionHighlighted) -> None:
+            self.query_one("#paginas", ContentSwitcher).current = f"s{evento.option_index}"
+
+        def on_button_pressed(self, evento: Button.Pressed) -> None:
+            if evento.button.id == "cerrar":
+                self.exit()
+
+    Ayuda().run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,5 @@
+# TermStudy · glow
+style: "@TS@/config/glow/estilo.json"
+mouse: true
+pager: false
+width: 90

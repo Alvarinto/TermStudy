@@ -1,0 +1,6 @@
+{
+  "name": "termstudy-estudio",
+  "version": "0.1.0",
+  "description": "Skills y estilo de estudio de TermStudy para la app de escritorio de Claude. Solo se cargan en las sesiones de ~/Estudio: lo decide el mod termstudy.",
+  "license": "MIT"
+}

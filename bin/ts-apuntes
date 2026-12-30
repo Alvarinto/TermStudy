@@ -1,0 +1,273 @@
+#!/usr/bin/env bash
+# Visor de la pestaña 📚 Apuntes (a la derecha del explorador). Cambia solo:
+#   - apuntes .md → mado (lector bonito, sin su árbol, con pestañas)
+#   - PDF         → tdf, página a página (q para volver a los apuntes)
+# ts-leer y ts-pdf le piden qué mostrar dejando la ruta en un archivo
+# «pendiente» y cerrando el programa que esté mostrando ahora (su PID está
+# en $VISOR.pid). Si se cierra por error, vuelve a abrirse solo.
+# Si mado se cae (o se cierra nada más abrirse), el panel NO se bloquea ni
+# enseña la traza: se restaura el terminal, la traza va a un registro y se
+# ofrece un mensaje sencillo con opciones (ver el texto, volver a la guía…).
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+export MADO_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/termstudy-apuntes.sock"
+VISOR="${XDG_RUNTIME_DIR:-/tmp}/termstudy-visor"
+cd "$HOME/Estudio" 2>/dev/null || cd "$HOME"
+
+ultimo_md="$HOME/Estudio/@ESTUDIO_GUIA@"
+guia="$ultimo_md"
+LOG="$TS/cache/visor-errores.log"
+ERR="$VISOR.err"
+rm -f "$VISOR.pdf" "$VISOR.md" "$VISOR.actual" "$VISOR.arranque" "$VISOR.err"
+echo $$ > "$VISOR.bucle"
+trap 'rm -f "$VISOR.pid" "$VISOR.bucle" "$VISOR.err" "$VISOR.actual" "$VISOR.arranque"' EXIT
+# Una petición de ts-leer/ts-pdf cierra el programa que haya con TERM; durante
+# el aviso ese programa es este mismo bucle. El trap es permanente (los
+# programas lanzados con exec recuperan la acción por defecto) y lo que decide
+# es si hay un archivo pendiente, no la señal: un TERM a destiempo no hace nada.
+pedido=0
+trap 'pedido=1' TERM
+
+# Ejecuta un programa en primer plano apuntando su PID (para poder cambiarlo).
+mostrar() {
+    sh -c 'echo $$ > "$0.pid"; exec "$@"' "$VISOR" "$@"
+    local c=$?
+    rm -f "$VISOR.pid"
+    return $c
+}
+
+# Deja el terminal como nuevo tras una caída: sin modo ratón, sin pegado
+# especial, fuera de la pantalla alternativa y con el cursor visible.
+restaurar_terminal() {
+    printf '\e[?1000l\e[?1002l\e[?1003l\e[?1004l\e[?1005l\e[?1006l\e[?1015l\e[?2004l\e[<99u\e[?1l\e>\e[?1049l\e[?25h\e[0m'
+    stty sane 2>/dev/null
+}
+
+# Guarda la traza en el registro (con fecha y ruta) para quien arregle el Estudio.
+registrar() { # ruta código segundos
+    local ruta="${1//[[:cntrl:]]/?}"
+    mkdir -p "${LOG%/*}"
+    {
+        printf '=== %s · mado salió con código %s tras %s s · %s\n' \
+            "$(date '+%F %T')" "$2" "$3" "${ruta:-(archivo desconocido)}"
+        cat "$ERR" 2>/dev/null
+        echo
+    } >> "$LOG"
+    # El registro no crece sin fin: se queda con lo último.
+    if [[ $(wc -l < "$LOG") -gt 2000 ]]; then
+        tail -n 1000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+    fi
+}
+
+hay_pedido() { [[ -s "$VISOR.md" || -s "$VISOR.pdf" ]]; }
+
+# Recorta a n caracteres (con «…» si no cabe).
+recortar() { # texto n
+    if (( ${#1} > $2 )); then printf '%s…' "${1:0:$(($2 - 1))}"; else printf '%s' "$1"; fi
+}
+
+# Ver el texto del apunte con less, sin editor ni shell, con rueda del ratón.
+# Va con su PID en $VISOR.pid (como mado) para que ts-leer/ts-pdf puedan cerrarlo.
+ver_texto() { # ruta
+    printf '\e[2J\e[H'
+    if command -v less >/dev/null; then
+        local msg='Pulsa q para volver · rueda = subir/bajar' ancho
+        ancho="$(stty size 2>/dev/null)"; ancho="${ancho#* }"
+        [[ $ancho =~ ^[0-9]+$ ]] && (( ancho < ${#msg} + 3 )) && msg='q = volver · rueda = subir'
+        local opc=(-R -P "$msg")
+        less --help 2>/dev/null | grep -q -- '--mouse' && opc+=(--mouse)
+        LESSCHARSET=utf-8 mostrar env LESSSECURE=1 LESSOPEN= LESSCLOSE= less "${opc[@]}" -- "$1" 2>/dev/null
+    else
+        cat -- "$1"; read -rsn1 -p $'\n  (pulsa una tecla para volver)' _x
+    fi
+    echo $$ > "$VISOR.pid"   # otra vez el aviso quien recibe los pedidos
+    restaurar_terminal
+}
+
+# Mensaje para personas, con opciones a clic o con teclas. Escribe en
+# $respuesta: ver | guia | otra | pedido (ts-leer/ts-pdf piden otra cosa).
+# Las opciones están en filas FIJAS (3, 5 y 7) y el texto largo va debajo, así
+# que el clic no depende de cuánto se parta el texto.
+pantalla_error() { # nombre ruta repetido incierto
+    local nombre="${1//[[:cntrl:]]/?}" ruta="$2" repetido="$3" incierto="$4"
+    local k tecla c sec fin b fila tam lineas cols tit txt stty_antes puede_ver
+    stty_antes="$(stty -g 2>/dev/null)"
+    respuesta=""
+    pedido=0
+    echo $$ > "$VISOR.pid"
+    echo error > "$VISOR.modo"
+    while true; do
+        hay_pedido && { respuesta=pedido; break; }
+        restaurar_terminal
+        stty -echo -icanon 2>/dev/null   # que no se pinten los eventos de ratón
+        tam="$(stty size 2>/dev/null)"
+        lineas="${tam% *}"; cols="${tam#* }"
+        [[ $lineas =~ ^[0-9]+$ && $lineas -gt 0 ]] || lineas=24
+        [[ $cols =~ ^[0-9]+$ && $cols -gt 0 ]] || cols=80
+        if [[ $repetido == 1 ]]; then
+            if [[ -n $nombre && $ruta != "$guia" ]]; then
+                tit="El lector se ha cerrado varias veces seguidas con «$nombre»."
+                txt="Probablemente ese apunte tiene algo que el lector no entiende: pídele a Claude que lo revise. Mientras, puedes verlo tal cual."
+            else
+                tit="El lector se ha cerrado varias veces seguidas."
+                txt="Tus apuntes están bien guardados. Prueba a reintentar. Si sigue igual, cierra el Estudio y ábrelo de nuevo desde su icono, o avisa a quien te ayuda."
+            fi
+        elif [[ $incierto == 1 || -z $nombre ]]; then
+            tit="No he podido mostrar el último apunte que abriste."
+            txt="El archivo está bien guardado; puede que tenga algo que el lector no entiende. Pídele a Claude que revise ese apunte y lo arregle."
+        else
+            tit="No he podido mostrar «$nombre» en el lector."
+            txt="El archivo está bien guardado; puede que tenga algo que el lector no entiende. Pídele a Claude que revise ese apunte y lo arregle."
+        fi
+        printf '\e[2J\e[1;3H\e[1;33m🍂 %s\e[0m' "$(recortar "$tit" $((cols - 8)))"
+        puede_ver=0; [[ -n $ruta && -f $ruta ]] && puede_ver=1
+        if (( puede_ver )); then
+            printf '\e[3;3H\e[1m%s\e[0m' "$(recortar '[1]  📄  Ver el texto tal cual' $((cols - 6)))"
+        elif [[ -n $ruta ]]; then
+            printf '\e[3;3H\e[90m%s\e[0m' "$(recortar '[1]  (no puedo mostrar el texto: ya no está en su sitio)' $((cols - 6)))"
+        else
+            printf '\e[3;3H\e[90m%s\e[0m' "$(recortar '[1]  (no hay texto que ver)' $((cols - 6)))"
+        fi
+        printf '\e[5;3H\e[1m%s\e[0m' "$(recortar '[2]  🏡  Volver a la guía' $((cols - 6)))"
+        printf '\e[7;3H\e[1m%s\e[0m' "$(recortar '[3]  🔄  Reintentar' $((cols - 6)))"
+        printf '\e[9;3H\e[90m%s\e[0m' "$(recortar '(haz clic en una opción o pulsa su número)' $((cols - 6)))"
+        if (( lineas > 11 )); then
+            printf '\e[11;1H'
+            printf '%s\n' "$txt" | fold -s -w $((cols - 4)) | head -n $((lineas - 11)) | sed 's/^/  /'
+        fi
+        printf '\e[?25l\e[?1000h\e[?1006h'
+        k=""
+        while true; do
+            if ! IFS= read -rsn1 -t 0.3 tecla; then
+                hay_pedido && break 2
+                # Si han cambiado el tamaño del panel, se repinta.
+                [[ "$(stty size 2>/dev/null)" == "$tam" ]] || continue 2
+                continue
+            fi
+            if [[ $tecla != $'\e' ]]; then
+                [[ $tecla == [123] ]] && { k=$tecla; break; }
+                continue
+            fi
+            # Secuencias de escape: se consumen enteras para que nada llegue
+            # a otro programa. Clic: ESC [ < botón ; columna ; fila M (pulsar)
+            # o m (soltar). La rueda es botón 64/65.
+            IFS= read -rsn1 -t 0.2 c || continue
+            [[ $c == "[" ]] || continue
+            IFS= read -rsn1 -t 0.2 c || continue
+            sec=""; fin=""
+            if [[ $c == "<" ]]; then
+                for _x in {1..24}; do
+                    IFS= read -rsn1 -t 0.2 c || break
+                    [[ $c == [Mm] ]] && { fin=$c; break; }
+                    sec+=$c
+                done
+            else
+                # Otra secuencia (flechas, etc.): hasta su letra final.
+                for _x in {1..24}; do
+                    [[ $c == [@-~] ]] && break
+                    IFS= read -rsn1 -t 0.2 c || break
+                done
+                continue
+            fi
+            [[ $fin == M && $sec =~ ^([0-9]+)\;[0-9]+\;([0-9]+)$ ]] || continue
+            b="${BASH_REMATCH[1]}"; fila="${BASH_REMATCH[2]}"
+            [[ $b == 0 ]] || continue          # solo el clic izquierdo (no la rueda)
+            case "$fila" in
+                3) k=1; break ;;
+                5) k=2; break ;;
+                7) k=3; break ;;
+            esac
+        done
+        printf '\e[?1000l\e[?1006l'
+        while IFS= read -rsn1 -t 0.05 _x; do :; done   # restos sin leer
+        restaurar_terminal
+        case "$k" in
+            1)  if [[ -n $ruta && -f $ruta ]]; then ver_texto "$ruta"; fi ;;
+            2)  respuesta=guia; break ;;
+            3)  respuesta=otra; break ;;
+        esac
+    done
+    # Salida por cualquier camino (también por un pedido): sin ratón, sin restos.
+    printf '\e[?1000l\e[?1006l'
+    while IFS= read -rsn1 -t 0.05 _x; do :; done
+    restaurar_terminal
+    [[ -n $stty_antes ]] && stty "$stty_antes" 2>/dev/null
+    printf '\e[2J\e[H'
+    rm -f "$VISOR.pid"
+}
+
+fallos=()   # instantes (segundos) de las caídas recientes
+b_pid=""    # subshell que manda la tecla «b» a mado
+
+while true; do
+    if [[ -s "$VISOR.pdf" ]]; then
+        pdf="$(cat "$VISOR.pdf")"; rm -f "$VISOR.pdf"
+        echo pdf > "$VISOR.modo"
+        mostrar tdf --max-wide 1 "$pdf"
+        restaurar_terminal
+        continue
+    fi
+    if [[ -s "$VISOR.md" ]]; then
+        ultimo_md="$(cat "$VISOR.md")"; rm -f "$VISOR.md"
+    fi
+    echo md > "$VISOR.modo"
+    rm -f "$MADO_SOCKET" "$ERR"
+    : > "$VISOR.arranque"
+    inicio=$EPOCHREALTIME
+    # mado no tiene opción para empezar sin árbol: se le manda su tecla "b",
+    # pero solo si sigue vivo (si se ha caído, la tecla iría a otra parte).
+    [[ -n $b_pid ]] && kill "$b_pid" 2>/dev/null
+    b_pid=""
+    if [[ -n "${ZELLIJ_PANE_ID:-}" ]]; then
+        (
+            sleep 1.2
+            p="$(cat "$VISOR.pid" 2>/dev/null)"
+            [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && [[ "$(cat "$VISOR.modo" 2>/dev/null)" == md ]] \
+                && zellij action write-chars --pane-id "$ZELLIJ_PANE_ID" b >/dev/null 2>&1
+        ) &
+        b_pid=$!
+    fi
+    lanzado="$ultimo_md"
+    if [[ -e "$ultimo_md" ]]; then
+        mostrar mado "$ultimo_md" 2> "$ERR"
+    else
+        mostrar mado 2> "$ERR"
+    fi
+    codigo=$?
+    restaurar_terminal
+    [[ -n $b_pid ]] && kill "$b_pid" 2>/dev/null
+    b_pid=""
+    segundos=$(( ${EPOCHREALTIME/[.,]/} - ${inicio/[.,]/} ))   # en µs
+    # 143/130/129: ts-leer o ts-pdf lo han cerrado a propósito para cambiar de visor.
+    case $codigo in 143 | 130 | 129) rm -f "$ERR"; sleep 0.3; continue ;; esac
+    # Caída = código distinto de 0, o el aviso de panic de Go aunque saliera con 0.
+    if [[ $codigo -eq 0 ]] && ! grep -aq 'program experienced a panic' "$ERR" 2>/dev/null; then
+        rm -f "$ERR"; sleep 0.3; continue   # cierre normal (la persona pulsó q)
+    fi
+
+    # mado se ha caído. ¿Qué archivo era? El último que pidió ts-leer, si lo
+    # pidió con mado ya abierto; si no, con el que arrancó. Si arrancó con la
+    # guía y llevaba rato, no hay certeza.
+    malo="$lanzado"; incierto=0
+    if [[ -s "$VISOR.actual" && "$VISOR.actual" -nt "$VISOR.arranque" ]]; then
+        malo="$(cat "$VISOR.actual")"
+    elif [[ "$lanzado" == "$guia" ]] && (( segundos > 2000000 )); then
+        malo=""; incierto=1
+    fi
+    ahora=${EPOCHREALTIME%[.,]*}
+    registrar "$malo" "$codigo" "$((segundos / 1000000))"
+    rm -f "$ERR"
+    recientes=()
+    for t in "${fallos[@]}"; do (( ahora - t <= 30 )) && recientes+=("$t"); done
+    fallos=("${recientes[@]}" "$ahora")   # los reintentos también cuentan
+    repetido=0
+    (( ${#fallos[@]} >= 3 )) && repetido=1
+
+    nombre=""; [[ -n $malo ]] && nombre="$(basename "$malo")"
+    pantalla_error "$nombre" "$malo" "$repetido" "$incierto"
+    # Por defecto no se reabre el archivo que falló: se vuelve a la guía.
+    # (Si hay un .md pedido, lo recoge el principio del bucle; si es un PDF,
+    # al volver de tdf se abre la guía.)
+    ultimo_md="$guia"
+    [[ $respuesta == otra && -n $malo ]] && ultimo_md="$malo"
+    sleep 0.3
+done

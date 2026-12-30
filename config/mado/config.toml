@@ -1,0 +1,25 @@
+# TermStudy · mado (lector de apuntes)
+# Colores ANSI (0-15): siguen a la paleta clara u oscura del terminal.
+
+[general]
+# Recarga sola los apuntes cuando Claude los escribe o cambia.
+watch = true
+mermaid = true
+
+[theme]
+style = "@TS@/config/glow/estilo.json"
+default_mode = "reader"
+source_style = "gruvbox"
+accent_color = "3"
+border_color = "8"
+dir_color = "3"
+file_color = "7"
+selection_fg = "0"
+selection_bg = "3"
+status_fg = "7"
+status_bg = "0"
+
+[sidebar]
+width = 30
+show_all_files = false
+show_hidden = false

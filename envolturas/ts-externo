@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# TermStudy · lanza un programa que no es del Estudio (Okular, Dolphin,
+# xdg-open…) con el entorno normal del usuario: sus carpetas XDG y su PATH,
+# sin las envolturas. Así un terminal abierto desde ahí no hereda nada.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+ts_entorno_usuario
+exec "$@"

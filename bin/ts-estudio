@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Abre el Estudio: recupera la sesión de Zellij si sigue viva y está
+# al día, o crea una nueva con una pestaña por asignatura (ver ts-layout).
+# «Al día» = sus pestañas son las que tocan según las carpetas de ~/Estudio.
+# Si se borró o creó una asignatura por fuera (Dolphin…), la sesión se
+# vuelve a montar: cada Claude retoma su última conversación.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+mkdir -p "$HOME/Estudio"
+cd "$HOME/Estudio"
+
+SESION="estudio"
+estado="$(zellij list-sessions --no-formatting 2>/dev/null | grep -E "^$SESION( |$)" || true)"
+
+if [[ -n "$estado" && "$estado" != *EXITED* ]]; then
+    tocan="$(ts-layout --nombres 2>/dev/null | LC_ALL=C sort)"
+    hay="$(zellij --session "$SESION" action query-tab-names 2>/dev/null \
+        | sed 's/ [⏳✅]$//' | LC_ALL=C sort)"
+    if [[ -z "$tocan" || "$tocan" == "$hay" ]]; then
+        exec zellij attach "$SESION"
+    fi
+    zellij kill-session "$SESION" >/dev/null 2>&1
+    sleep 0.5
+    estado="cerrada"
+fi
+
+if [[ -n "$estado" ]]; then
+    zellij delete-session "$SESION" >/dev/null 2>&1
+fi
+
+# Layout con las asignaturas actuales; si fallara, la plantilla sin ellas.
+layout="$(ts-layout 2>/dev/null)" || layout="estudio"
+# Ojo: con --session, "--layout" añadiría pestañas a una sesión existente;
+# --new-session-with-layout siempre crea una nueva.
+exec zellij --session "$SESION" --new-session-with-layout "$layout"

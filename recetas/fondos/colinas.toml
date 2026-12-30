@@ -1,0 +1,45 @@
+# Colinas tranquilas con un sol (o una luna) arriba a la derecha.
+
+[degradado]
+color = "ansi4"
+fuerza = 0.20
+hacia = "arriba"
+
+[[capa]]
+forma = "circulo"
+color = "ansi3"
+fuerza = 0.26
+x = 0.84
+y = 0.20
+radio = 0.075
+halo = 0.12
+
+[[capa]]
+forma = "colinas"
+color = "ansi6"
+fuerza = 0.14
+sombra = 0.35
+altura = 0.76
+amplitud = 0.055
+ondas = 1.1
+fase = 0.15
+
+[[capa]]
+forma = "colinas"
+color = "ansi2"
+fuerza = 0.18
+sombra = 0.6
+altura = 0.85
+amplitud = 0.045
+ondas = 1.5
+fase = 0.62
+
+[[capa]]
+forma = "colinas"
+color = "ansi2"
+fuerza = 0.28
+sombra = 0.85
+altura = 0.94
+amplitud = 0.03
+ondas = 1.9
+fase = 0.3

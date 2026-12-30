@@ -1,0 +1,68 @@
+pwd|Te dice en qué carpeta estás ahora mismo
+ls|Enseña lo que hay en la carpeta en la que estás
+cd Historia|Entra en la carpeta Historia (Tab te completa el nombre)
+cd ..|Sube a la carpeta de arriba
+cd ~|Vuelve a tu carpeta personal, estés donde estés
+cd ~/Estudio|Te lleva derecho a tu carpeta del Estudio
+cd -|Vuelve a la carpeta en la que estabas justo antes
+clear|Deja la pantalla limpia (Ctrl+L hace lo mismo)
+bienvenida|El saludo del principio, otra vez
+ayuda pdf|Abre la ayuda justo en la pestaña del PDF
+repasar|Abre el repaso de flashcards y tests aquí mismo
+tema|Cambia los colores del Estudio
+date|Te dice la fecha y la hora
+cal|Enseña el calendario de este mes
+cal -3|El mes pasado, este y el siguiente, uno al lado del otro
+whoami|Te dice tu nombre de usuario en el ordenador
+echo hola|Repite lo que le escribas: aquí, «hola»
+math 37 / 4|La calculadora de la terminal: divide 37 entre 4
+ls -l|Lista la carpeta con tamaños y fechas
+ls -a|Enseña también los archivos ocultos (los que empiezan por punto)
+ls -lt|Lista la carpeta con lo más reciente arriba
+ls -lS|Lista la carpeta con lo que más ocupa arriba
+ls -lh|Tamaños fáciles de leer: 2,3M en vez de 2411724
+ls Historia|Mira lo que hay en Historia sin entrar en ella
+ls *.pdf|Solo los PDF de esta carpeta (el * vale por cualquier cosa)
+ls ~/Estudio/.copias|Las copias que guarda Claude antes de cambiar algo tuyo
+mkdir Prácticas|Crea una carpeta nueva llamada Prácticas
+mkdir -p Tema1/Imágenes|Crea una carpeta dentro de otra de una sola vez
+touch notas.txt|Crea un archivo vacío llamado notas.txt
+cat notas.txt|Enseña todo lo que pone un archivo de texto
+less notas.txt|Lee un archivo largo con calma; q para salir
+head notas.txt|Enseña solo las 10 primeras líneas de un archivo
+tail notas.txt|Enseña solo las 10 últimas líneas de un archivo
+head -n 3 notas.txt|Solo las 3 primeras líneas (cambia el 3 por las que quieras)
+cp -i notas.txt copia.txt|Copia un archivo y te pregunta antes de sustituir otro
+mv -i notas.txt Historia/|Mueve notas.txt a Historia y pregunta si ya hay uno igual
+mv -i viejo.txt nuevo.txt|Cambia el nombre de un archivo, preguntando si ya existe
+xdg-open notas.pdf|Abre un archivo con su programa, como un doble clic
+xdg-open .|Abre en Dolphin la carpeta en la que estás (el punto es «aquí»)
+wc -w notas.txt|Cuenta las palabras de un archivo (muy útil para trabajos)
+wc -l notas.txt|Cuenta las líneas de un archivo
+fd mitosis|Busca archivos con «mitosis» en el nombre, de aquí hacia dentro
+fd -e pdf|Busca todos los PDF de aquí hacia dentro
+fd -e md|Busca todos tus apuntes en Markdown de aquí hacia dentro
+fd -t d|Lista todas las carpetas que hay de aquí hacia dentro
+rg mitosis|Busca la palabra «mitosis» dentro de tus apuntes
+rg -i adn|Busca «adn» sin importar mayúsculas: encuentra ADN, Adn y adn
+rg -l meiosis|Solo te dice qué archivos hablan de meiosis
+rg -c meiosis|Cuenta cuántas veces sale meiosis en cada archivo
+grep -n mitosis notas.txt|Busca en un archivo y te dice en qué línea sale
+history|Lista lo que has escrito antes en la terminal
+ls --help|Casi todos los comandos explican sus opciones con --help
+man ls|El manual completo de ls (en inglés); q para salir
+type ayuda|Te dice qué es un comando: un programa, una función de fish…
+type -p python3|Te dice en qué carpeta vive un programa
+file foto.jpg|Te dice qué tipo de archivo es en realidad
+stat notas.txt|Todos los detalles de un archivo: tamaño, fechas, permisos
+du -sh Historia|Te dice cuánto ocupa la carpeta Historia
+df -h ~|Cuánto espacio libre queda en el disco
+free -h|Cuánta memoria está usando el ordenador ahora
+uptime|Cuánto tiempo lleva encendido el ordenador
+sort lista.txt|Enseña las líneas de un archivo ordenadas por abecedario
+sort -u lista.txt|Las ordena y quita las repetidas (el archivo no cambia)
+diff viejo.txt nuevo.txt|Compara dos archivos y enseña en qué se diferencian
+echo $HOME|Enseña lo que guarda una variable: aquí, tu carpeta personal
+gio trash --list|Enseña lo que hay ahora en la Papelera
+ping -c 3 fedoraproject.org|Comprueba si hay internet: manda 3 avisos y espera respuesta
+fastfetch|Enseña los datos de tu ordenador, como en la bienvenida

@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Manda archivos o carpetas a la Papelera de reciclaje de Windows
+(recuperables). Nunca borra: si no puede usar la Papelera, falla y no toca
+nada.
+  ts-papelera RUTA…"""
+
+import sys
+
+try:
+    from send2trash import send2trash
+except ImportError:
+    print("No encuentro cómo usar la Papelera (falta send2trash).", file=sys.stderr)
+    sys.exit(1)
+
+fallos = 0
+for ruta in sys.argv[1:]:
+    try:
+        send2trash(ruta)
+    except Exception as e:  # noqa: BLE001 (se informa y se sigue con las demás)
+        print(f"No he podido mandar a la Papelera «{ruta}»: {e}", file=sys.stderr)
+        fallos += 1
+sys.exit(1 if fallos else 0)

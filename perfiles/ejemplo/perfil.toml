@@ -1,0 +1,20 @@
+# ── Perfil de ejemplo ──────────────────────────────────────────────────
+# Cópialo para hacer el tuyo (tools/nuevo-perfil, o a mano en perfil/ si
+# trabajas en un fork). Solo hace falta poner lo que cambia: el resto sale
+# de defectos/perfil.toml, donde están todas las claves explicadas.
+esquema = 1
+
+[perfil]
+nombre = "ejemplo"
+
+[persona]
+nombre = "Alex"
+estudios = "Historia"
+intereses = "la música y los viajes"
+
+# [estudio]
+# producto = "Estudio de Alex"
+# emoji = "🌱"
+
+# [textos]
+# informatico = "tu hermana"

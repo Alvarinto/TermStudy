@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Reinicia el Estudio: cierra la sesión entera y la vuelve a abrir con las
+# asignaturas que haya ahora en ~/Estudio. Cada Claude retoma su última
+# conversación. Se puede llamar desde dentro del Estudio (lo hace el mod).
+#
+# El trabajo lo lanza systemd (systemd-run --user), fuera de la sesión de
+# Zellij: un proceso hijo del Estudio (aunque use setsid) muere al cerrarse
+# su panel antes de poder hacer nada.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+# Desde la carpeta personal: la de trabajo puede ser una asignatura borrada.
+cd "$HOME" || exit 1
+
+exec systemd-run --user --quiet --collect --unit="ts-reiniciar-$$" \
+    --setenv=PATH="$PATH" bash -c '
+    sleep 0.8
+    zellij kill-session estudio >/dev/null 2>&1
+    sleep 0.8
+    zellij delete-session estudio >/dev/null 2>&1
+    exec "$HOME/.local/share/termstudy/bin/ts-ventana"
+'

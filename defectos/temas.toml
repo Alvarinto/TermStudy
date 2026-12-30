@@ -1,0 +1,244 @@
+# Temas del selector 🎨 (ts-tema). Cada tema es una pareja oscuro/claro
+# que cambia sola con el modo del escritorio. tools/temas.py genera con
+# esto los temas de Ghostty («<prefijo> <Id> Oscuro|Claro») y temas.json.
+# Convención: ansi[0] es el tono del fondo de los paneles y ansi[7]/ansi[15]
+# el del texto; 1-6 conservan su papel (rojo = error, verde = bien…).
+# `escena` (opcional): dibujo de fondo en la app de escritorio, de los de
+# plugins/termstudy/hooks/escenas.ts; en la terminal, solo la paleta.
+
+prefijo = "TermStudy"
+defecto = "nord"
+
+[[tema]]
+id = "musgo"
+nombre = "🌲 Musgo"
+nota = "Bosque húmedo: verdes de musgo y helecho."
+
+[tema.oscuro]
+fondo = "#1b261c"
+texto = "#dde3cc"
+cursor = "#afcf5d"
+sel_fondo = "#354f35"
+sel_texto = "#eef2df"
+ansi = ["#263727", "#e86e4e", "#a3ce5b", "#ecbb4f", "#7ea9be", "#c487ae", "#76be9f", "#c9d1b8", "#7f8d78", "#f0886c", "#bce377", "#f3d481", "#94bdd0", "#d79cc2", "#95d5b9", "#eef2df"]
+
+[tema.claro]
+fondo = "#f1f6de"
+texto = "#2e3a2a"
+cursor = "#4e8620"
+sel_fondo = "#d6e4b8"
+sel_texto = "#22301f"
+ansi = ["#e4eecb", "#b8331b", "#4c790f", "#88610e", "#2f6681", "#8a3b6d", "#22765e", "#4c5a45", "#737e69", "#cd492b", "#61921f", "#a67310", "#447e9a", "#a35680", "#398e73", "#22301f"]
+
+[[tema]]
+id = "otono"
+nombre = "🍂 Otoño"
+nota = "Calabaza, teja y hojas secas."
+
+[tema.oscuro]
+fondo = "#2d1913"
+texto = "#f0dcc8"
+cursor = "#ea9a40"
+sel_fondo = "#603324"
+sel_texto = "#f9ead9"
+ansi = ["#3e2319", "#ec5b3e", "#bab750", "#ec9a3e", "#8995ba", "#d66f8a", "#8eb78e", "#e0c6ae", "#9c7767", "#ee7557", "#cecc68", "#f0b568", "#a0abce", "#e5879f", "#a5cda5", "#f9ead9"]
+
+[tema.claro]
+fondo = "#f5eade"
+texto = "#4a2c1e"
+cursor = "#bf5215"
+sel_fondo = "#ecd0b4"
+sel_texto = "#3a2015"
+ansi = ["#efdcc6", "#b92f12", "#63710f", "#9d5610", "#40588d", "#a12f59", "#347252", "#6a4a38", "#8a6e58", "#dd4216", "#7e8d22", "#b16312", "#5873a6", "#ba4973", "#4c8c68", "#3a2015"]
+
+[[tema]]
+id = "mar"
+nombre = "🌊 Mar"
+nota = "Verde agua, coral y azul marino."
+
+[tema.oscuro]
+fondo = "#11252a"
+texto = "#d6ece5"
+cursor = "#72e3bc"
+sel_fondo = "#215058"
+sel_texto = "#ecf8f3"
+ansi = ["#19353c", "#f07c62", "#85db7e", "#f1cd6e", "#60adea", "#be8cda", "#5ee0cc", "#bcd6d0", "#71908f", "#f39887", "#a6ed9e", "#f5dd99", "#84c1f3", "#d2a5e9", "#85f0e0", "#ecf8f3"]
+
+[tema.claro]
+fondo = "#e6f8f2"
+texto = "#1f3c3d"
+cursor = "#1d987c"
+sel_fondo = "#c4eae1"
+sel_texto = "#15302f"
+ansi = ["#d7f0e9", "#c23121", "#32811f", "#84640d", "#1861a0", "#773f9d", "#0e8374", "#3c5a59", "#64817f", "#dc4938", "#42942d", "#9d7710", "#2f7cba", "#935ab7", "#1d9787", "#15302f"]
+
+[[tema]]
+id = "arandano"
+nombre = "🫐 Arándano"
+nota = "Morados suaves de mora y lavanda."
+
+[tema.oscuro]
+fondo = "#1d162e"
+texto = "#e6def0"
+cursor = "#b094e4"
+sel_fondo = "#392b5b"
+sel_texto = "#f4eefa"
+ansi = ["#281e40", "#f17185", "#9dcc80", "#f1c56c", "#7f9ef1", "#ba8bef", "#76c9d4", "#cfc6dd", "#857d99", "#f492a1", "#b7e19d", "#f5d798", "#9fb8f6", "#cca8f6", "#95dee7", "#f4eefa"]
+
+[tema.claro]
+fondo = "#f1ecfa"
+texto = "#362d47"
+cursor = "#6642b0"
+sel_fondo = "#dbcff0"
+sel_texto = "#281f38"
+ansi = ["#e5dbf4", "#b82544", "#467521", "#88610e", "#2a50ad", "#6a33a9", "#1d7480", "#554a68", "#797089", "#d03d5d", "#5b8f34", "#a67610", "#4268c5", "#834cc2", "#348d9a", "#281f38"]
+
+[[tema]]
+id = "cerezo"
+nombre = "🌸 Cerezo"
+nota = "Rosa de flor de cerezo sobre corteza."
+
+[tema.oscuro]
+fondo = "#29181f"
+texto = "#f3e1e4"
+cursor = "#f397b0"
+sel_fondo = "#542e3f"
+sel_texto = "#fbf0f2"
+ansi = ["#39212b", "#f06c74", "#aac97c", "#f2bc7a", "#87a4d9", "#ee84b2", "#83c9be", "#dcc7cc", "#977b88", "#f48b92", "#c2dd97", "#f6d0a1", "#a2bce8", "#f6a4c7", "#a0ded3", "#fbf0f2"]
+
+[tema.claro]
+fondo = "#fbf0f1"
+texto = "#4a2d36"
+cursor = "#c93664"
+sel_fondo = "#f4d2da"
+sel_texto = "#3a1f28"
+ansi = ["#f6dfe3", "#c02036", "#547723", "#975f0f", "#3b569a", "#af2a6f", "#29766e", "#6a4b55", "#8c6e7a", "#d9394f", "#6a9036", "#b17211", "#546fb2", "#c94588", "#3f8e86", "#3a1f28"]
+
+[[tema]]
+id = "ginkgo"
+nombre = "💮 Cerezo y ginkgo"
+nota = "Rosa de cerezo y dorado de ginkgo; en la app, con sus hojas cayendo."
+escena = "cerezo-ginkgo"
+
+[tema.oscuro]
+fondo = "#22111d"
+texto = "#fbe8ef"
+cursor = "#ecc25f"
+sel_fondo = "#5a2c47"
+sel_texto = "#fff4f8"
+ansi = ["#392032", "#f0705f", "#a5cb80", "#ecc25f", "#ee8ab2", "#c79be6", "#82cbbd", "#e2c0ce", "#a37f92", "#f58f80", "#bfe09b", "#f7d98c", "#f7abc9", "#d8b6f0", "#a2dfd2", "#fff4f8"]
+
+[tema.claro]
+fondo = "#fce8ee"
+texto = "#3a1626"
+cursor = "#b5366c"
+sel_fondo = "#f5c6d6"
+sel_texto = "#2c0f1c"
+ansi = ["#f7d7e1", "#b3301f", "#47701f", "#8a5a08", "#b5366c", "#7d459c", "#20706a", "#5f3346", "#85596b", "#d2452f", "#5c8a2c", "#a8700f", "#d14f88", "#975cb8", "#33877f", "#2c0f1c"]
+
+# ── Paletas conocidas (MIT), adaptadas a la convención del Estudio ─────────
+
+[[tema]]
+id = "catppuccin"
+nombre = "🐈 Catppuccin"
+nota = "Pastel suave (Catppuccin Mocha y Latte)."
+
+[tema.oscuro]
+fondo = "#1e1e2e"
+texto = "#cdd6f4"
+cursor = "#f5e0dc"
+sel_fondo = "#45475a"
+sel_texto = "#cdd6f4"
+ansi = ["#313244", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#cba6f7", "#94e2d5", "#bac2de", "#9399b2", "#eba0ac", "#b4ecae", "#fae8bd", "#a2c3fb", "#d6b9f8", "#a9e8dd", "#cdd6f4"]
+
+[tema.claro]
+fondo = "#eff1f5"
+texto = "#4c4f69"
+cursor = "#dc8a78"
+sel_fondo = "#d9c9f7"
+sel_texto = "#4c4f69"
+ansi = ["#dce0e8", "#d20f39", "#40a02b", "#e4590a", "#1e66f5", "#8839ef", "#179299", "#5c5f77", "#6e7287", "#e64553", "#40a02b", "#df8e1d", "#7287fd", "#ea76cb", "#04a5e5", "#4c4f69"]
+
+[[tema]]
+id = "rosepine"
+nombre = "🌹 Rosé Pine"
+nota = "Rosa y pino, tranquilo (Rosé Pine y Dawn)."
+
+[tema.oscuro]
+fondo = "#191724"
+texto = "#e0def4"
+cursor = "#ebbcba"
+sel_fondo = "#403d52"
+sel_texto = "#e0def4"
+ansi = ["#26233a", "#eb6f92", "#9ccfd8", "#f6c177", "#7aa5bd", "#c4a7e7", "#ebbcba", "#c8c5de", "#908caa", "#f08aa6", "#b3dbe2", "#f8cf95", "#94b8cc", "#d2bbec", "#f0cdcb", "#e0def4"]
+
+[tema.claro]
+fondo = "#faf4ed"
+texto = "#575279"
+cursor = "#d7827e"
+sel_fondo = "#f0d7d0"
+sel_texto = "#575279"
+ansi = ["#f2e9e1", "#b4637a", "#286983", "#c98323", "#4f8892", "#907aa9", "#d7827e", "#575279", "#7d778e", "#b4637a", "#286983", "#ea9d34", "#56949f", "#907aa9", "#d7827e", "#464261"]
+
+[[tema]]
+id = "gruvbox"
+nombre = "🍮 Gruvbox"
+nota = "Retro y cálido, de los clásicos (Gruvbox)."
+
+[tema.oscuro]
+fondo = "#282828"
+texto = "#ebdbb2"
+cursor = "#ebdbb2"
+sel_fondo = "#504945"
+sel_texto = "#fbf1c7"
+ansi = ["#3c3836", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#d5c4a1", "#a89984", "#fe6a58", "#c9cc3f", "#fbc94f", "#9cb8ad", "#dea0b1", "#a3cc93", "#fbf1c7"]
+
+[tema.claro]
+fondo = "#fbf1c7"
+texto = "#3c3836"
+cursor = "#3c3836"
+sel_fondo = "#d5c4a1"
+sel_texto = "#282828"
+ansi = ["#ebdbb2", "#cc241d", "#98971a", "#b57614", "#438285", "#b16286", "#689d6a", "#504945", "#7c6f61", "#9d0006", "#79740e", "#d79921", "#076678", "#8f3f71", "#427b58", "#3c3836"]
+
+[[tema]]
+id = "tokio"
+nombre = "🌃 Tokyo Night"
+nota = "Neones suaves de noche en la ciudad (Tokyo Night y Day)."
+
+[tema.oscuro]
+fondo = "#1a1b26"
+texto = "#c0caf5"
+cursor = "#c0caf5"
+sel_fondo = "#33467c"
+sel_texto = "#c0caf5"
+ansi = ["#24283b", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6", "#8189b2", "#ff8fa3", "#b0d982", "#e8c084", "#93b4f9", "#cab0f9", "#99d9ff", "#c0caf5"]
+
+[tema.claro]
+fondo = "#e1e2e7"
+texto = "#3760bf"
+cursor = "#3760bf"
+sel_fondo = "#b6bfe2"
+sel_texto = "#3760bf"
+ansi = ["#d0d5e3", "#f52a65", "#587539", "#8c6c3e", "#186fe5", "#9854f1", "#007197", "#2c55ad", "#5769ab", "#f52a65", "#587539", "#8c6c3e", "#2e7de9", "#9854f1", "#007197", "#2e3c64"]
+
+[[tema]]
+id = "nord"
+nombre = "🧊 Nord"
+nota = "Ártico y sereno (Nord; la versión clara, sobre su Snow Storm)."
+
+[tema.oscuro]
+fondo = "#1d2839"
+texto = "#dae3f1"
+cursor = "#86c0ea"
+sel_fondo = "#315277"
+sel_texto = "#eff4fb"
+ansi = ["#283852", "#df7781", "#a5cd89", "#f0cc84", "#7eafe7", "#c28ebe", "#7ecddd", "#dae3f1", "#8c9bb5", "#ed919b", "#badea1", "#f7dda1", "#a0c7f3", "#d9a6d4", "#90d8df", "#eff4fb"]
+
+[tema.claro]
+fondo = "#ecf1f9"
+texto = "#23314d"
+cursor = "#3366a3"
+sel_fondo = "#bed4ef"
+sel_texto = "#152137"
+ansi = ["#d2deef", "#a33e48", "#477231", "#a55927", "#315f9b", "#804d7f", "#176d82", "#2d3b58", "#5e6f8d", "#c44552", "#598d3f", "#bf7022", "#3976c6", "#a35ca3", "#25859d", "#152137"]

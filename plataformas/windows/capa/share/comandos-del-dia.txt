@@ -1,0 +1,31 @@
+pwd|Te dice en qué carpeta estás ahora mismo
+ls|Enseña lo que hay en la carpeta en la que estás
+cd Historia|Entra en la carpeta Historia (Tab te completa el nombre)
+cd ..|Sube a la carpeta de arriba
+cd ~|Vuelve a tu carpeta personal, estés donde estés
+cd ~\Estudio|Te lleva derecho a tu carpeta del Estudio
+cls|Deja la pantalla limpia
+bienvenida|El saludo del principio, otra vez
+ayuda pdf|Abre la ayuda justo en la pestaña del PDF
+repasar|Abre el repaso de flashcards y tests aquí mismo
+tema|Cambia los colores del Estudio
+Get-Date|Te dice la fecha y la hora
+whoami|Te dice tu nombre de usuario en el ordenador
+echo hola|Repite lo que le escribas: aquí, «hola»
+37 / 4|PowerShell también es una calculadora: divide 37 entre 4
+ls -Force|Enseña también los archivos ocultos
+ls *.pdf|Solo los PDF de la carpeta en la que estás
+ls -Recurse *.md|Busca todos los apuntes .md, también dentro de las carpetas
+mkdir Tema1|Crea una carpeta nueva llamada Tema1
+New-Item notas.txt|Crea un archivo vacío llamado notas.txt
+cat notas.txt|Enseña lo que hay dentro de un archivo de texto
+notepad notas.txt|Abre un archivo en el Bloc de notas
+explorer .|Abre en el Explorador la carpeta en la que estás
+start apuntes.pdf|Abre un archivo con su programa (aquí, el visor de PDF)
+copy notas.txt copia.txt|Hace una copia de un archivo
+move notas.txt Historia|Mueve un archivo a otra carpeta
+ren notas.txt resumen.txt|Le cambia el nombre a un archivo
+Get-History|Lo último que has escrito en esta terminal
+Select-String fotosíntesis *.md|Busca una palabra dentro de tus apuntes
+(ls).Count|Cuenta cuántas cosas hay en la carpeta
+Get-Help ls|La ayuda de un comando (en inglés, pero con ejemplos)

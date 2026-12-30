@@ -1,0 +1,1171 @@
+#!/usr/bin/env python3
+"""🃏 Repaso del Estudio: exámenes, trabajos, flashcards, tests y progreso.
+
+Busca en ~/Estudio lo que crea Claude (JSON):
+  - exámenes con su plan de repaso ("tipo": "examen"), de /examen
+  - trabajos con sus subtareas ("tipo": "trabajo"), de /trabajo
+  - mazos de flashcards ("tarjetas"), de /flashcards
+  - tests ("preguntas"), de /test
+Todo se maneja con el ratón. No gasta uso de Claude.
+
+Repetición espaciada (cajas de Leitner): una tarjeta en la caja n vuelve a
+salir pasados INTERVALOS[n] días. «Otra vez» la devuelve a la caja 0.
+
+Lo que hace quien estudia se guarda en ~/.local/share/termstudy/datos/repasador/, nunca en
+sus archivos, y no depende de dónde estén: el progreso va por tarjeta
+(clave = la pregunta) y el de tests, exámenes y trabajos por su contenido.
+Así puede mover o renombrar carpetas sin perder nada.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+from pathlib import Path
+
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.message import Message
+from textual.screen import ModalScreen, Screen
+from textual.widget import Widget
+from textual.widgets import (Button, Input, OptionList, ProgressBar,
+                             Static, TabbedContent, TabPane, TextArea)
+from textual.widgets.option_list import Option
+# Lo que escribe Claude (o viene de nombres de carpetas) va SIEMPRE en objetos
+# Text, nunca en marcado: «[OH-]» desaparecería y «[/b]» cerraría el programa
+# (y «escape» no cubre todos los casos en todas las versiones de Textual).
+from rich.cells import cell_len
+from rich.text import Text
+
+# Lo puro (rutas, claves, lectura y cajas) lo comparte con ts-progreso.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from ts_repaso import (AJUSTES, CAJA_MAX, DATOS, ESTUDIO, HISTORIAL,  # noqa: E402
+                       INTERVALOS, LETRAS, ORGANIZADOR, RESULTADOS, TAREAS, TARJETAS,
+                       aprendidas, buscar, cambios_marcas, clave, clave_plan,
+                       cuenta_atras, fecha_bonita, hechas, hoy, leer_json,
+                       leer_organizador, leer_progreso, leer_registro, marcadas,
+                       marcas_en, normalizar_pregunta, olvidar, pasar_marcas, progreso_antiguo,
+                       resultados_antiguos, tareas_de_examen, tareas_de_trabajo, toca_hoy)
+
+# ── Utilidades ──────────────────────────────────────────────────────────
+
+def escribir_json(ruta: Path, datos) -> None:
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=ruta.parent,
+                                     prefix=ruta.name + ".", suffix=".tmp", delete=False) as f:
+        temporal = Path(f.name)
+        try:
+            f.write(json.dumps(datos, ensure_ascii=False, indent=1))
+        except BaseException:
+            temporal.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temporal, ruta)
+    except BaseException:
+        temporal.unlink(missing_ok=True)
+        raise
+
+
+def leer_ajustes() -> dict:
+    datos = leer_json(AJUSTES, {})
+    return datos if isinstance(datos, dict) else {}
+
+
+# ── Progreso ────────────────────────────────────────────────────────────
+# Hasta la 1.1 cada mazo guardaba su progreso en DATOS/<clave(ruta)>.json y
+# cada test en DATOS/test-<clave(ruta)>.json: al mover una carpeta se perdía.
+# Ahora: TARJETAS (una caja por pregunta, valga el mazo que valga) y
+# RESULTADOS (por test, con clave de su contenido). Los archivos antiguos no
+# se borran nunca; se leen una vez para recuperar lo que tuvieran.
+
+def recuperar_progreso_antiguo() -> None:
+    """Junta en TARJETAS el progreso de los archivos por mazo de la 1.0/1.1."""
+    junto = progreso_antiguo()
+    if junto is not None:
+        escribir_json(TARJETAS, junto)
+
+
+def guardar_progreso(progreso: dict) -> None:
+    escribir_json(TARJETAS, progreso)
+
+
+def anotar_actividad(tipo: str, asignatura: str) -> None:
+    h = leer_json(HISTORIAL, {})
+    dia = h.setdefault(hoy().isoformat(), {"tarjetas": 0, "tests": 0})
+    dia[tipo] = dia.get(tipo, 0) + 1
+    asignaturas = dia.setdefault("asignaturas", [])
+    if asignatura not in asignaturas:
+        asignaturas.append(asignatura)
+    escribir_json(HISTORIAL, h)
+
+
+def repasadas_hoy() -> list[str]:
+    return list(leer_json(HISTORIAL, {}).get(hoy().isoformat(), {}).get("asignaturas", []))
+
+
+def resultados_de(test: dict) -> list[dict]:
+    todos = leer_json(RESULTADOS, {})
+    k = test["clave"]
+    if k not in todos:
+        # Resultados de la 1.1, guardados según la ruta del test.
+        antiguos = resultados_antiguos(test)
+        if antiguos:
+            todos[k] = antiguos
+            escribir_json(RESULTADOS, todos)
+    return todos.get(k, [])
+
+
+def guardar_resultado(test: dict, aciertos: int, total: int) -> None:
+    resultados_de(test)
+    todos = leer_json(RESULTADOS, {})
+    todos.setdefault(test["clave"], []).append(
+        {"fecha": hoy().isoformat(), "aciertos": aciertos, "total": total})
+    escribir_json(RESULTADOS, todos)
+
+
+# ── Exámenes y trabajos: las casillas marcadas ──────────────────────────
+# Van aparte del archivo que escribe Claude: si le pide cambiar el plan, las
+# tareas que sigan igual conservan su marca.
+
+def marcar(cosa: dict, texto: str, hecho: bool) -> None:
+    todo = leer_organizador()
+    lista = marcas_en(todo, cosa)
+    if hecho:
+        lista.add(clave(texto))
+    else:
+        lista -= olvidar(cosa, clave(texto), todo)
+    todo[clave_plan(cosa)] = sorted(lista)
+    antigua = clave_plan(cosa, cosa.get("asignatura_antes"))
+    if antigua != clave_plan(cosa):
+        todo.pop(antigua, None)
+    escribir_json(ORGANIZADOR, todo)
+
+
+def seguir_planes(planes: list[dict]) -> None:
+    """Pone las casillas al día (ver cambios_marcas) y lo guarda."""
+    original = leer_registro()
+    registro, aplicar = cambios_marcas(planes, original, leer_organizador(), pasar_marcas)
+    try:
+        # Se relee justo antes de escribir y solo se aplican los cambios: otro
+        # Repaso abierto puede haber marcado algo mientras tanto.
+        todo = leer_organizador()
+        if aplicar(todo):
+            escribir_json(ORGANIZADOR, todo)
+        if registro != original:
+            escribir_json(TAREAS, registro)
+    except OSError:
+        pass   # disco lleno o sin permiso: el Repaso sigue; se intentará otra vez
+
+
+# ── Casillas: estilo y edición de tareas ────────────────────────────────
+
+# (sin hacer, hecha). El perfil elige el de partida ([repaso] casillas): un
+# nombre de aquí o dos símbolos separados por un espacio; cada cual puede
+# cambiarlo en el Repaso con «☑ Casillas».
+ESTILOS = {
+    "cuadro": ("⬜", "✅"),
+    "clasico": ("[ ]", "[x]"),
+    "circulo": ("○", "●"),
+    "estrella": ("☆", "★"),
+    "brote": ("🌱", "🌳"),
+}
+CASILLAS_PERFIL = "@REPASO_CASILLAS@"
+
+
+def par_valido(texto: str) -> tuple[str, str] | None:
+    """Dos símbolos del mismo ancho y sin VS16 (los que llevan VS16 se pintan
+    estrechos y se montan sobre el texto)."""
+    partes = texto.split()
+    if len(partes) != 2 or any("\ufe0f" in s for s in partes):
+        return None
+    sin, con = partes
+    if cell_len(sin) != cell_len(con) or not 1 <= cell_len(sin) <= 3:
+        return None
+    return sin, con
+
+
+def estilo_casillas() -> tuple[str, str]:
+    elegido = str(leer_ajustes().get("casillas") or CASILLAS_PERFIL)
+    return ESTILOS.get(elegido) or par_valido(elegido) or ESTILOS["cuadro"]
+
+
+def guardar_estilo(valor: str) -> None:
+    ajustes = leer_ajustes()
+    ajustes["casillas"] = valor
+    escribir_json(AJUSTES, ajustes)
+
+
+AGRUPACIONES = (("fecha", "📆 Por fecha"), ("asignatura", "📚 Por asignatura"),
+                ("junto", "📋 Todo junto"))
+
+
+def agrupacion() -> str:
+    elegida = leer_ajustes().get("agrupacion")
+    return elegida if elegida in dict(AGRUPACIONES) else "junto"
+
+
+def guardar_agrupacion(valor: str) -> None:
+    ajustes = leer_ajustes()
+    ajustes["agrupacion"] = valor
+    escribir_json(AJUSTES, ajustes)
+
+
+def grupo_de_fecha(d: dt.date | None, cerrado: bool, nombre_cerrado: str,
+                   vencido: str | None) -> tuple[int, str]:
+    """Bloque por fecha: (orden, rótulo). Lo cerrado (pasado o entregado) va al final."""
+    if cerrado:
+        return 5, nombre_cerrado
+    if d is None:
+        return 4, "📭 Sin fecha"
+    n = (d - hoy()).days
+    if n < 0:
+        return (0, vencido) if vencido else (5, nombre_cerrado)
+    if n <= 7:
+        return 1, "🌱 Esta semana"
+    if (d.year, d.month) == (hoy().year, hoy().month):
+        return 2, "🍂 Resto del mes"
+    return 3, "🌅 Más adelante"
+
+
+def agrupar(cosas: list[dict], modo: str, fecha, cerrado, nombre_cerrado: str,
+            vencido: str | None = None) -> list[tuple[str | None, int]]:
+    """[(cabecera o None, posición en cosas)]. `cosas` ya viene ordenada por fecha."""
+    if modo == "asignatura":
+        etiqueta = {i: (0, con_emoji(c["asignatura"])) for i, c in enumerate(cosas)}
+        orden = sorted(range(len(cosas)), key=lambda i: (cosas[i]["asignatura"].lower(), i))
+    elif modo == "fecha":
+        etiqueta = {i: grupo_de_fecha(fecha(c), cerrado(c), nombre_cerrado, vencido)
+                    for i, c in enumerate(cosas)}
+        orden = sorted(range(len(cosas)), key=lambda i: (etiqueta[i][0], i))
+    else:
+        return [(None, i) for i in range(len(cosas))]
+    salida, anterior = [], None
+    for i in orden:
+        rotulo = etiqueta[i][1]
+        salida.append((rotulo if rotulo != anterior else None, i))
+        anterior = rotulo
+    return salida
+
+
+def copia_de_seguridad(ruta: Path) -> None:
+    """Como la protección de apuntes: ~/Estudio/.copias/AAAA-MM-DD/…"""
+    ahora = dt.datetime.now()
+    destino = (ESTUDIO / ".copias" / ahora.strftime("%Y-%m-%d") / ruta.relative_to(ESTUDIO).parent
+               / f"{ruta.stem} ({ahora:%H.%M.%S}){ruta.suffix}")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ruta, destino)
+
+
+def cambiar_tarea(cosa: dict, tipo: str, texto: str, nuevo: str) -> str | None:
+    """Cambia una tarea en el JSON del plan (con copia) y en memoria, y pasa su
+    marca a la clave nueva. `texto` es la clave de la tarea (en un examen,
+    «fecha\ntarea»). Devuelve la clave nueva, o None si no se encontró."""
+    datos = leer_json(cosa["ruta"], None)
+    if not isinstance(datos, dict):
+        return None
+    if tipo == "examen":
+        fecha, _, viejo = texto.partition("\n")
+        for dia_json, dia in zip([d for d in datos.get("plan") or [] if isinstance(d, dict)], cosa["plan"]):
+            if str(dia["fecha"]) == fecha and viejo in dia_json.get("tareas", []):
+                dia_json["tareas"][dia_json["tareas"].index(viejo)] = nuevo
+                dia["tareas"][dia["tareas"].index(viejo)] = nuevo
+                break
+        else:
+            return None
+        nueva_clave = f"{fecha}\n{nuevo}"
+    else:
+        for s_json in datos.get("subtareas") or []:
+            actual = s_json.get("texto") if isinstance(s_json, dict) else s_json
+            if actual == texto:
+                if isinstance(s_json, dict):
+                    s_json["texto"] = nuevo
+                else:
+                    datos["subtareas"][datos["subtareas"].index(s_json)] = nuevo
+                break
+        else:
+            return None
+        for s in cosa["subtareas"]:
+            if s["texto"] == texto:
+                s["texto"] = nuevo
+        nueva_clave = nuevo
+    copia_de_seguridad(cosa["ruta"])
+    cosa["ruta"].write_text(json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if clave(texto) in marcadas(cosa):
+        marcar(cosa, texto, False)
+        marcar(cosa, nueva_clave, True)
+    return nueva_clave
+
+
+def barra(hechas_: int, total: int, ancho: int = 10) -> str:
+    llenas = round(ancho * hechas_ / total) if total else 0
+    return "█" * llenas + "░" * (ancho - llenas)
+
+
+_EMOJIS: dict[str, str] = {}
+
+
+def con_emoji(asignatura: str) -> str:
+    """«🧬 Genética», con el mismo emoji que su pestaña del Estudio."""
+    if asignatura == "General":
+        return "🏡 General"
+    if asignatura not in _EMOJIS:
+        nombre = asignatura
+        try:
+            # En Windows los programas del Estudio son scripts de Python.
+            ts_layout = str(Path.home() / ".local/share/termstudy/bin/ts-layout")
+            orden = ([sys.executable] if os.name == "nt" else []) + [ts_layout]
+            r = subprocess.run(orden + ["--pestana", str(ESTUDIO / asignatura)],
+                               capture_output=True, text=True, timeout=3)
+            nombre = r.stdout.strip() or asignatura
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _EMOJIS[asignatura] = nombre
+    return _EMOJIS[asignatura]
+
+
+# ── Pantalla principal ──────────────────────────────────────────────────
+
+class Inicio(Screen):
+    BINDINGS = [Binding("r", "recargar", "Recargar")]
+
+    def compose(self) -> ComposeResult:
+        yield Static("", id="hoy-linea")
+        with TabbedContent(id="pestanas"):
+            with TabPane("📅 Exámenes", id="examenes"):
+                with VerticalScroll(classes="caja"):
+                    yield Static("Elige un examen con un clic para ver su plan de repaso",
+                                 classes="tenue")
+                    yield from self.botones_agrupar("examenes")
+                    yield OptionList(id="lista-examenes")
+            with TabPane("📋 Trabajos", id="trabajos"):
+                with VerticalScroll(classes="caja"):
+                    yield Static("Elige un trabajo con un clic para ver sus pasos", classes="tenue")
+                    yield from self.botones_agrupar("trabajos")
+                    yield OptionList(id="lista-trabajos")
+            with TabPane("🃏 Flashcards", id="flashcards"):
+                with VerticalScroll(classes="caja"):
+                    yield Static("Elige un mazo con un clic", classes="tenue")
+                    yield OptionList(id="lista-mazos")
+            with TabPane("✅ Tests", id="tests"):
+                with VerticalScroll(classes="caja"):
+                    yield Static("Elige un test con un clic: se corrige solo y no gasta uso de Claude",
+                                 classes="tenue")
+                    yield OptionList(id="lista-tests")
+            with TabPane("📈 Progreso", id="progreso"):
+                with VerticalScroll(classes="caja"):
+                    yield Static("", id="progreso-texto")
+
+    @staticmethod
+    def botones_agrupar(donde: str) -> ComposeResult:
+        with Horizontal(classes="agrupar"):
+            for modo, nombre in AGRUPACIONES:
+                yield Button(nombre, id=f"ag-{donde}-{modo}")
+
+    def on_mount(self) -> None:
+        self.action_recargar()
+
+    def on_button_pressed(self, evento: Button.Pressed) -> None:
+        ident = evento.button.id or ""
+        if ident.startswith("ag-"):
+            guardar_agrupacion(ident.rsplit("-", 1)[1])
+            self.pintar_examenes()
+            self.pintar_trabajos()
+
+    def on_screen_resume(self) -> None:
+        self.action_recargar()
+
+    def on_tabbed_content_tab_activated(self, _evento) -> None:
+        self.action_recargar()
+
+    def action_recargar(self) -> None:
+        hallado = buscar()
+        seguir_planes(hallado["examenes"] + hallado["trabajos"])
+        self.mazos, self.tests = hallado["mazos"], hallado["tests"]
+        hoy_ = hoy()
+        # Primero lo que viene (lo más cercano arriba); lo pasado, al final.
+        self.examenes = sorted(hallado["examenes"], key=lambda e: (
+            e["fecha"] is not None and e["fecha"] < hoy_, e["fecha"] or dt.date.max))
+        self.trabajos = sorted(hallado["trabajos"], key=lambda t: (
+            self.terminado(t), t["entrega"] or dt.date.max))
+        self.progreso = leer_progreso()
+        self.pintar_hoy()
+        self.pintar_examenes()
+        self.pintar_trabajos()
+        self.pintar_mazos()
+        self.pintar_tests()
+        self.pintar_progreso()
+
+    @staticmethod
+    def terminado(trabajo: dict) -> bool:
+        tareas = tareas_de_trabajo(trabajo)
+        return bool(tareas) and hechas(trabajo, tareas) == len(tareas)
+
+    # Hoy has repasado…
+    def pintar_hoy(self) -> None:
+        asignaturas = repasadas_hoy()
+        linea = self.query_one("#hoy-linea", Static)
+        linea.display = bool(asignaturas)
+        if asignaturas:
+            texto = Text("🌱 Hoy has repasado: ")
+            for i, a in enumerate(asignaturas):
+                texto.append(" · " if i else "")
+                texto.append(con_emoji(a), style="bold")
+            linea.update(texto)
+
+    # Exámenes
+    def pintar_examenes(self) -> None:
+        lista = self.query_one("#lista-examenes", OptionList)
+        lista.clear_options()
+        self.marcar_agrupacion("examenes")
+        modo = agrupacion()
+        for cabecera, i in agrupar(
+                self.examenes, modo, lambda e: e["fecha"],
+                lambda e: e["fecha"] is not None and e["fecha"] < hoy(), "🍁 Ya pasados"):
+            if cabecera:
+                lista.add_option(Option(Text(cabecera, style="bold"), disabled=True))
+            e = self.examenes[i]
+            tareas = tareas_de_examen(e)
+            pasado = e["fecha"] is not None and e["fecha"] < hoy()
+            cuando = fecha_bonita(e["fecha"]) if e["fecha"] else "sin fecha"
+            plan = (f" · plan {barra(hechas(e, tareas), len(tareas), 8)} "
+                    f"{hechas(e, tareas)} de {len(tareas)}") if tareas else " · sin plan todavía"
+            texto = Text.assemble(
+                f"📅 {con_emoji(e['asignatura'])} · ", (e["titulo"], "bold"),
+                f"\n   {cuando} · ", (cuenta_atras(e["fecha"]), "bold"), plan)
+            if pasado:
+                texto.stylize("dim")
+            lista.add_option(Option(texto, id=f"e{i}"))
+        if not self.examenes:
+            lista.add_option(Option(
+                "Aún no hay exámenes. Pulsa 📅 Examen en el panel de Claude\n"
+                "(o escribe /examen) y te preparo un plan de repaso @ESTUDIO_EMOJI@", id="nada", disabled=True))
+
+    def marcar_agrupacion(self, donde: str) -> None:
+        for modo, _ in AGRUPACIONES:
+            self.query_one(f"#ag-{donde}-{modo}", Button).variant = (
+                "primary" if modo == agrupacion() else "default")
+
+    # Trabajos
+    def pintar_trabajos(self) -> None:
+        lista = self.query_one("#lista-trabajos", OptionList)
+        lista.clear_options()
+        self.marcar_agrupacion("trabajos")
+        for cabecera, i in agrupar(
+                self.trabajos, agrupacion(), lambda t: t["entrega"], self.terminado,
+                "✅ Entregados", "🚨 Con la fecha pasada"):
+            if cabecera:
+                lista.add_option(Option(Text(cabecera, style="bold"), disabled=True))
+            t = self.trabajos[i]
+            tareas = tareas_de_trabajo(t)
+            n = hechas(t, tareas)
+            cuando = (Text.assemble(f"{fecha_bonita(t['entrega'])} · ",
+                                    (cuenta_atras(t["entrega"]), "bold"))
+                      if t["entrega"] else "sin fecha")
+            estado = (Text.assemble("✅ ", ("terminado", "bold")) if self.terminado(t)
+                      else f"{barra(n, len(tareas))} {n} de {len(tareas)} pasos" if tareas
+                      else "sin pasos todavía")
+            texto = Text.assemble(
+                f"📋 {con_emoji(t['asignatura'])} · ", (t["titulo"], "bold"),
+                "\n   ", cuando, " · ", estado)
+            if self.terminado(t):
+                texto.stylize("dim")
+            lista.add_option(Option(texto, id=f"j{i}"))
+        if not self.trabajos:
+            lista.add_option(Option(
+                "Aún no hay trabajos. Pulsa 📋 Trabajo en el panel de Claude\n"
+                "(o escribe /trabajo) y lo dividimos en pasos @ESTUDIO_EMOJI@", id="nada", disabled=True))
+
+    # Flashcards
+    def pintar_mazos(self) -> None:
+        lista = self.query_one("#lista-mazos", OptionList)
+        lista.clear_options()
+        p = self.progreso
+        for i, m in enumerate(self.mazos):
+            tocan = sum(1 for t in m["tarjetas"] if toca_hoy(p, t))
+            lista.add_option(Option(Text.assemble(
+                f"📚 {m['asignatura']} · ", (m["titulo"], "bold"),
+                f"\n   {len(m['tarjetas'])} tarjetas · 🌱 {aprendidas(p, m)} aprendidas",
+                f" · ⏰ {tocan} para repasar" if tocan else " · ✅ al día"),
+                id=f"m{i}"))
+        if not self.mazos:
+            lista.add_option(Option("Aún no hay mazos. Pídeselos a Claude con /flashcards @ESTUDIO_EMOJI@",
+                                    id="nada", disabled=True))
+
+    # Tests
+    def pintar_tests(self) -> None:
+        lista = self.query_one("#lista-tests", OptionList)
+        lista.clear_options()
+        for i, t in enumerate(self.tests):
+            res = resultados_de(t)
+            nota = ""
+            if res:
+                mejor = max(r["aciertos"] / max(1, r["total"]) for r in res)
+                nota = f" · mejor nota {round(mejor * 10, 1)} · hecho {len(res)} {'vez' if len(res) == 1 else 'veces'}"
+            n = t["dudosas"]
+            aviso = (f"\n   {n} {'pregunta' if n == 1 else 'preguntas'} sin respuesta clara: "
+                     f"pídele a Claude que lo revise") if n else ""
+            lista.add_option(Option(Text.assemble(
+                f"✅ {t['asignatura']} · ", (t["titulo"], "bold"),
+                f"\n   {len(t['preguntas'])} preguntas{nota}", aviso),
+                id=f"t{i}", disabled=not t["preguntas"]))
+        if not self.tests:
+            lista.add_option(Option("Aún no hay tests. Pídele uno a Claude con /test @ESTUDIO_EMOJI@",
+                                    id="nada", disabled=True))
+
+    # Progreso
+    def pintar_progreso(self) -> None:
+        por_asig: dict[str, dict] = {}
+        for m in self.mazos:
+            a = por_asig.setdefault(m["asignatura"], {"tarjetas": 0, "aprendidas": 0, "notas": []})
+            a["tarjetas"] += len(m["tarjetas"])
+            a["aprendidas"] += aprendidas(self.progreso, m)
+        for t in self.tests:
+            a = por_asig.setdefault(t["asignatura"], {"tarjetas": 0, "aprendidas": 0, "notas": []})
+            for r in resultados_de(t):
+                a["notas"].append(10 * r["aciertos"] / max(1, r["total"]))
+
+        lineas = [Text("📈 Tu progreso", style="bold"), ""]
+        if not por_asig:
+            lineas.append("Cuando hagas flashcards o tests, aquí verás cómo vas 🌱")
+        for nombre in sorted(por_asig):
+            a = por_asig[nombre]
+            lineas.append(Text(con_emoji(nombre), style="bold"))
+            if a["tarjetas"]:
+                lineas.append(f"   🌱 {barra(a['aprendidas'], a['tarjetas'])}  "
+                              f"{a['aprendidas']} de {a['tarjetas']} tarjetas aprendidas")
+            if a["notas"]:
+                media = sum(a["notas"]) / len(a["notas"])
+                lineas.append(f"   ✅ media en tests: {media:.1f} ({len(a['notas'])} hechos)")
+            lineas.append("")
+
+        h = leer_json(HISTORIAL, {})
+        barras = "▁▂▃▄▅▆▇█"
+        dias = [(hoy() - dt.timedelta(days=13 - i)).isoformat() for i in range(14)]
+        cuentas = [h.get(d, {}).get("tarjetas", 0) + 3 * h.get(d, {}).get("tests", 0) for d in dias]
+        maximo = max(cuentas) or 1
+        grafico = "".join(" " if c == 0 else barras[min(7, int(7 * c / maximo))] for c in cuentas)
+        lineas += [Text("Últimas dos semanas", style="bold"), f"   {grafico}", "   hace 14 días → hoy"]
+        self.query_one("#progreso-texto", Static).update(
+            Text("\n").join(Text(x) if isinstance(x, str) else x for x in lineas))
+
+    # Acciones
+    def on_option_list_option_selected(self, evento: OptionList.OptionSelected) -> None:
+        ident = evento.option.id or ""
+        if ident.startswith("e"):
+            self.app.push_screen(Plan(self.examenes[int(ident[1:])], "examen"))
+        elif ident.startswith("j"):
+            self.app.push_screen(Plan(self.trabajos[int(ident[1:])], "trabajo"))
+        elif ident.startswith("m"):
+            m = self.mazos[int(ident[1:])]
+            orden = sorted(m["tarjetas"], key=lambda t: (not toca_hoy(self.progreso, t), random.random()))
+            self.app.push_screen(Repaso([(m, t) for t in orden], f"📚 {m['titulo']}"))
+        elif ident.startswith("t"):
+            self.app.push_screen(HacerTest(self.tests[int(ident[1:])]))
+
+
+# ── Plan de un examen o pasos de un trabajo ─────────────────────────────
+
+class Tarea(Widget, can_focus=True):
+    """Una tarea con su casilla. Ocupa hasta 3 líneas (con «…» si sigue).
+    Clic en la casilla (o espacio) = marcar; clic en el texto (o Enter) =
+    verla entera, marcarla o cambiarla."""
+    DEFAULT_CSS = """
+    Tarea { height: auto; margin: 0 0 0 2; }
+    Tarea:focus { background: ansi_black; }
+    """
+    LINEAS = 3
+    BINDINGS = [Binding("space", "alternar", "Marcar", show=False),
+                Binding("enter", "abrir", "Ver", show=False)]
+
+    class Pulsada(Message):
+        def __init__(self, tarea: "Tarea", en_casilla: bool) -> None:
+            super().__init__()
+            self.tarea = tarea
+            self.en_casilla = en_casilla
+
+    def __init__(self, texto: str, etiqueta: str, hecha: bool, id: str) -> None:
+        super().__init__(id=id)
+        self.texto = texto          # la clave de la tarea (ver tareas_de_examen)
+        self.etiqueta = etiqueta    # lo que se ve
+        self.hecha = hecha
+
+    def casilla(self) -> str:
+        sin, con = estilo_casillas()
+        return con if self.hecha else sin
+
+    def render(self) -> Text:
+        marca = self.casilla()
+        sangria = cell_len(marca) + 1
+        lineas = textwrap.wrap(self.etiqueta, max(10, self.size.width - sangria)) or [""]
+        if len(lineas) > self.LINEAS:
+            lineas = lineas[:self.LINEAS]
+            lineas[-1] = lineas[-1].rstrip(" .,;:") + "…"
+        res = Text()
+        res.append(marca + " ", style="bold")
+        for i, linea in enumerate(lineas):
+            if i:
+                res.append("\n" + " " * sangria)
+            res.append(linea, style="dim" if self.hecha else "")
+        return res
+
+    def on_click(self, evento) -> None:
+        self.post_message(self.Pulsada(self, evento.x < cell_len(self.casilla()) + 1))
+
+    def action_alternar(self) -> None:
+        self.post_message(self.Pulsada(self, True))
+
+    def action_abrir(self) -> None:
+        self.post_message(self.Pulsada(self, False))
+
+
+class VerTarea(ModalScreen):
+    """La tarea entera, para marcarla o cambiarla. Devuelve «marcar»,
+    ("guardar", texto nuevo) o None."""
+    BINDINGS = [Binding("escape", "cerrar", "Cerrar")]
+    DEFAULT_CSS = """
+    VerTarea { align: center middle; }
+    #ventana { width: 80%; max-width: 90; height: auto; padding: 1 2;
+               border: round ansi_yellow; background: ansi_default; }
+    #ventana TextArea { height: 8; margin-top: 1; }
+    """
+
+    def __init__(self, etiqueta: str, hecha: bool) -> None:
+        super().__init__()
+        self.etiqueta = etiqueta
+        self.hecha = hecha
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="ventana"):
+            yield Static("[b]📝 Tarea[/b]  ·  puedes cambiar el texto y guardarlo")
+            yield TextArea(self.etiqueta, id="texto", soft_wrap=True)
+            with Horizontal(classes="botones"):
+                yield Button("↩ Sin hacer" if self.hecha else "✅ Hecha", id="marcar", variant="primary")
+                yield Button("💾 Guardar", id="guardar")
+                yield Button("✕ Cerrar", id="cerrar")
+
+    def on_button_pressed(self, evento: Button.Pressed) -> None:
+        if evento.button.id == "marcar":
+            self.dismiss("marcar")
+        elif evento.button.id == "guardar":
+            nuevo = " ".join(self.query_one("#texto", TextArea).text.split())
+            self.dismiss(("guardar", nuevo) if nuevo and nuevo != self.etiqueta else None)
+        else:
+            self.dismiss(None)
+
+    def action_cerrar(self) -> None:
+        self.dismiss(None)
+
+
+class ElegirCasillas(ModalScreen):
+    """Estilo de las casillas: uno de ESTILOS o una pareja propia de emojis."""
+    BINDINGS = [Binding("escape", "cerrar", "Cerrar")]
+    DEFAULT_CSS = """
+    ElegirCasillas { align: center middle; }
+    #ventana { width: 60; height: auto; padding: 1 2; border: round ansi_yellow;
+               background: ansi_default; }
+    #ventana OptionList { height: auto; margin-top: 1; }
+    #ventana Input { margin-top: 1; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="ventana"):
+            yield Static("[b]☑ Estilo de las casillas[/b]")
+            yield OptionList(*[Option(Text(f"{sin}  {con}   {nombre}"), id=nombre)
+                               for nombre, (sin, con) in ESTILOS.items()], id="estilos")
+            yield Static("O tu pareja de emojis (sin hacer y hecha), por ejemplo «🌑 🌕»:",
+                         classes="tenue")
+            yield Input(placeholder="🌑 🌕", id="propio")
+            with Horizontal(classes="botones"):
+                yield Button("✕ Cerrar", id="cerrar")
+
+    def on_option_list_option_selected(self, evento: OptionList.OptionSelected) -> None:
+        guardar_estilo(evento.option.id or "cuadro")
+        self.dismiss(True)
+
+    def on_input_submitted(self, evento: Input.Submitted) -> None:
+        if par_valido(evento.value):
+            guardar_estilo(" ".join(evento.value.split()))
+            self.dismiss(True)
+        else:
+            self.notify("Tienen que ser dos símbolos del mismo ancho, separados por un espacio "
+                        "(los que llevan una variación invisible, como ✔️, no valen).",
+                        severity="warning", timeout=6)
+
+    def on_button_pressed(self, evento: Button.Pressed) -> None:
+        self.dismiss(None)
+
+    def action_cerrar(self) -> None:
+        self.dismiss(None)
+
+
+class Plan(Screen):
+    """Casillas que se marcan con un clic. Para cambiar el plan, se lo pide a Claude."""
+    BINDINGS = [Binding("escape", "volver", "Volver")]
+
+    def __init__(self, cosa: dict, tipo: str) -> None:
+        super().__init__()
+        self.cosa = cosa
+        self.tipo = tipo
+        self.tareas = tareas_de_examen(cosa) if tipo == "examen" else tareas_de_trabajo(cosa)
+
+    def compose(self) -> ComposeResult:
+        c = self.cosa
+        hecho = marcadas(c)
+        with VerticalScroll(classes="caja"):
+            yield Static(self.cabecera(), id="cabecera")
+            yield ProgressBar(id="barra", show_eta=False)
+            if self.tipo == "examen":
+                if c["temario"]:
+                    yield Static(Text.assemble(("📖 Temario", "bold"), *[
+                        f"\n   • {t}" for t in c["temario"]]), classes="bloque")
+                if c["notas"]:
+                    yield Static(Text(f"💡 {c['notas']}"), classes="bloque tenue")
+                n = 0
+                for dia in c["plan"]:
+                    yield Static(self.titulo_dia(dia["fecha"]), classes="dia",
+                                 id="dia-hoy" if dia["fecha"] == hoy() else None)
+                    for t in dia["tareas"]:
+                        texto = f"{dia['fecha']}\n{t}"
+                        yield Tarea(texto, t, clave(texto) in hecho, id=f"c{n}")
+                        n += 1
+            else:
+                if c["descripcion"]:
+                    yield Static(Text(f"📝 {c['descripcion']}"), classes="bloque")
+                anterior = None
+                for n, s in enumerate(c["subtareas"]):
+                    if s["fecha"] != anterior and (s["fecha"] or anterior):
+                        yield Static(self.titulo_dia(s["fecha"]), classes="dia")
+                    anterior = s["fecha"]
+                    etiqueta = s["texto"]
+                    yield Tarea(s["texto"], etiqueta, clave(s["texto"]) in hecho, id=f"c{n}")
+            if not self.tareas:
+                yield Static("Aún no tiene " + ("plan de repaso" if self.tipo == "examen" else "pasos")
+                             + ". Pídeselo a Claude en la pestaña de la asignatura @ESTUDIO_EMOJI@", classes="tenue")
+            yield Static("Clic en una tarea para verla entera o cambiarla. Para rehacer el plan, "
+                         "pídeselo a Claude: las casillas marcadas se conservan.", classes="tenue")
+            with Horizontal(classes="botones"):
+                yield Button("🏠 Volver", id="volver")
+                yield Button("☑ Casillas", id="casillas")
+
+    def cabecera(self) -> Text:
+        c = self.cosa
+        if self.tipo == "examen":
+            fecha = c["fecha"]
+            extra = " · ".join(x for x in (c["hora"], c["lugar"]) if x)
+            return Text.assemble(
+                (f"📅 {c['titulo']}", "bold"), f"  ·  {con_emoji(c['asignatura'])}\n",
+                fecha_bonita(fecha) if fecha else "sin fecha",
+                f" · {extra}" if extra else "", "  ·  ", (cuenta_atras(fecha), "bold"))
+        entrega = c["entrega"]
+        cuando = (Text.assemble(f"entrega {fecha_bonita(entrega)}  ·  ", (cuenta_atras(entrega), "bold"))
+                  if entrega else "sin fecha de entrega")
+        return Text.assemble((f"📋 {c['titulo']}", "bold"),
+                             f"  ·  {con_emoji(c['asignatura'])}\n", cuando)
+
+    @staticmethod
+    def titulo_dia(fecha: dt.date | None) -> str:
+        if fecha is None:
+            return "[b]📆 Cuando puedas[/b]"
+        if fecha == hoy():
+            return f"[b]📆 {fecha_bonita(fecha)} · hoy[/b] 🌱"
+        if fecha < hoy():
+            return f"[dim]📆 {fecha_bonita(fecha)}[/dim]"
+        return f"[b]📆 {fecha_bonita(fecha)}[/b]"
+
+    def on_mount(self) -> None:
+        self.actualizar_barra()
+        # Lleva la vista hasta hoy en planes largos.
+        for d in self.query("#dia-hoy"):
+            self.call_after_refresh(d.scroll_visible, top=True, animate=False)
+
+    def actualizar_barra(self) -> None:
+        self.query_one("#barra", ProgressBar).update(
+            total=max(1, len(self.tareas)), progress=hechas(self.cosa, self.tareas))
+
+    def alternar(self, tarea: Tarea) -> None:
+        tarea.hecha = not tarea.hecha
+        tarea.refresh(layout=True)
+        marcar(self.cosa, tarea.texto, tarea.hecha)
+        if tarea.hecha and self.tipo == "examen":
+            anotar_actividad("tareas", self.cosa["asignatura"])
+        self.actualizar_barra()
+        if self.tareas and hechas(self.cosa, self.tareas) == len(self.tareas):
+            self.notify("🎉 ¡Todo hecho! @TEXTOS_ELOGIO@ @ESTUDIO_EMOJI@", timeout=4)
+
+    def on_tarea_pulsada(self, evento: Tarea.Pulsada) -> None:
+        tarea = evento.tarea
+        if evento.en_casilla:
+            self.alternar(tarea)
+            return
+        visible = tarea.texto.partition("\n")[2] if self.tipo == "examen" else tarea.texto
+
+        def hecho(respuesta) -> None:
+            if respuesta == "marcar":
+                self.alternar(tarea)
+            elif isinstance(respuesta, tuple):
+                nueva = cambiar_tarea(self.cosa, self.tipo, tarea.texto, respuesta[1])
+                if nueva is None:
+                    self.notify("No he encontrado esa tarea en el plan: pídele el cambio a Claude.",
+                                severity="warning", timeout=6)
+                    return
+                self.tareas = (tareas_de_examen(self.cosa) if self.tipo == "examen"
+                               else tareas_de_trabajo(self.cosa))
+                tarea.texto = nueva
+                tarea.etiqueta = respuesta[1] if self.tipo == "examen" else tarea.etiqueta.replace(
+                    visible, respuesta[1], 1)
+                tarea.refresh(layout=True)
+                self.notify("💾 Guardado (con copia en .copias)", timeout=3)
+
+        self.app.push_screen(VerTarea(visible, tarea.hecha), hecho)
+
+    def on_button_pressed(self, evento: Button.Pressed) -> None:
+        if evento.button.id == "volver":
+            self.action_volver()
+        elif evento.button.id == "casillas":
+            self.app.push_screen(ElegirCasillas(),
+                                 lambda cambiado: [t.refresh(layout=True) for t in self.query(Tarea)])
+
+    def action_volver(self) -> None:
+        self.app.pop_screen()
+
+
+# ── Repaso de tarjetas ──────────────────────────────────────────────────
+
+class Repaso(Screen):
+    BINDINGS = [
+        Binding("space,enter", "ver", "Ver respuesta"),
+        Binding("1", "valorar(0)", "Otra vez"),
+        Binding("2", "valorar(1)", "Bien"),
+        Binding("3", "valorar(2)", "Fácil"),
+        Binding("escape", "volver", "Volver"),
+    ]
+
+    def __init__(self, cola: list[tuple[dict, dict]], titulo: str) -> None:
+        super().__init__()
+        self.cola = list(cola)
+        self.titulo = titulo
+        self.total = len(cola)
+        self.hechas = self.aciertos = 0
+        self.falladas: list[tuple[dict, dict]] = []
+        self.actual: tuple[dict, dict] | None = None
+        self.mostrando = False
+        self.progreso = leer_progreso()
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="caja"):
+            yield Static("", id="cabecera")
+            yield ProgressBar(id="barra", show_eta=False)
+            yield Static("", id="pregunta")
+            yield Static("", id="respuesta")
+            with Horizontal(classes="botones", id="botones"):
+                yield Button("👀 Ver respuesta", id="ver", variant="primary")
+                yield Button("😅 Otra vez", id="b0", variant="error")
+                yield Button("🙂 Bien", id="b1", variant="warning")
+                yield Button("😎 Fácil", id="b2", variant="success")
+            with Horizontal(classes="botones", id="final"):
+                yield Button("🔁 Repasar las falladas", id="otra", variant="primary")
+                yield Button("🏠 Volver", id="volver")
+            yield Static("Atajos: espacio = ver · 1 2 3 = valorar · Esc = volver", classes="tenue")
+
+    def on_mount(self) -> None:
+        self.query_one("#barra", ProgressBar).update(total=max(1, self.total), progress=0)
+        self.siguiente()
+
+    def siguiente(self) -> None:
+        self.mostrando = False
+        pregunta = self.query_one("#pregunta", Static)
+        respuesta = self.query_one("#respuesta", Static)
+        if not self.cola:
+            self.actual = None
+            self.query_one("#cabecera", Static).update(Text(self.titulo, style="bold"))
+            pregunta.update(f"🎉 [b]¡Terminado![/b]\n\nHas acertado {self.aciertos} de {self.hechas}.")
+            respuesta.update("Las falladas volverán a salir pronto 🌱" if self.falladas
+                             else "¡Todo bien! @TEXTOS_ELOGIO@ @ESTUDIO_EMOJI@")
+            respuesta.display = True
+            self.query_one("#botones").display = False
+            self.query_one("#final").display = True
+            self.query_one("#otra").display = bool(self.falladas)
+            return
+        self.actual = self.cola.pop(0)
+        mazo, tarjeta = self.actual
+        self.query_one("#cabecera", Static).update(Text.assemble(
+            (self.titulo, "bold"),
+            f"  ·  {mazo['asignatura']}  ·  tarjeta {self.hechas + 1} de {self.total}"))
+        pregunta.update(Text(f"❓ {tarjeta['pregunta']}"))
+        respuesta.update(Text(f"💡 {tarjeta['respuesta']}"))
+        respuesta.display = False
+        self.query_one("#botones").display = True
+        self.query_one("#final").display = False
+        self.mostrar_botones(ver=True)
+
+    def mostrar_botones(self, ver: bool) -> None:
+        self.query_one("#ver").display = ver
+        for i in range(3):
+            self.query_one(f"#b{i}").display = not ver
+
+    def action_ver(self) -> None:
+        if self.actual is None or self.mostrando:
+            return
+        self.mostrando = True
+        self.query_one("#respuesta").display = True
+        self.mostrar_botones(ver=False)
+
+    def action_valorar(self, nota: int) -> None:
+        if self.actual is None or not self.mostrando:
+            return
+        mazo, tarjeta = self.actual
+        p = self.progreso
+        k = clave(tarjeta["pregunta"])
+        caja = 0 if nota == 0 else min(CAJA_MAX, p["cajas"].get(k, 0) + nota)
+        p["cajas"][k] = caja
+        p["proximas"][k] = (hoy() + dt.timedelta(days=INTERVALOS[caja])).isoformat()
+        guardar_progreso(p)
+        anotar_actividad("tarjetas", mazo["asignatura"])
+        if nota == 0:
+            self.falladas.append(self.actual)
+        else:
+            self.aciertos += 1
+        self.hechas += 1
+        self.query_one("#barra", ProgressBar).update(progress=self.hechas)
+        self.siguiente()
+
+    def action_volver(self) -> None:
+        self.app.pop_screen()
+
+    def on_button_pressed(self, evento: Button.Pressed) -> None:
+        b = evento.button.id or ""
+        if b == "ver":
+            self.action_ver()
+        elif b in ("b0", "b1", "b2"):
+            self.action_valorar(int(b[1]))
+        elif b == "otra":
+            self.cola, self.total = list(self.falladas), len(self.falladas)
+            self.hechas = self.aciertos = 0
+            self.falladas = []
+            self.query_one("#barra", ProgressBar).update(total=max(1, self.total), progress=0)
+            self.siguiente()
+        elif b == "volver":
+            self.action_volver()
+
+
+# ── Hacer un test ───────────────────────────────────────────────────────
+
+class HacerTest(Screen):
+    BINDINGS = [Binding("escape", "volver", "Volver")]
+
+    def __init__(self, test: dict, preguntas: list[dict] | None = None) -> None:
+        super().__init__()
+        self.test = test
+        # Repetir solo los fallos no da nota ni se guarda como test hecho.
+        self.parcial = preguntas is not None
+        self.preguntas = list(preguntas if preguntas is not None else test["preguntas"])
+        self.i = 0
+        self.aciertos = 0
+        self.falladas: list[dict] = []
+        self.respondida = False
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(classes="caja"):
+            yield Static("", id="cabecera")
+            yield ProgressBar(id="barra", show_eta=False)
+            yield Static("", id="pregunta")
+            with VerticalScroll(id="opciones"):
+                for j in range(len(LETRAS)):
+                    yield Button("", id=f"o{j}", classes="opcion")
+            with Horizontal(classes="botones", id="vf"):
+                yield Button("✔ Verdadero", id="v", variant="success")
+                yield Button("✘ Falso", id="f", variant="error")
+            with Horizontal(classes="botones", id="corta"):
+                yield Button("👀 Ver la respuesta", id="ver-corta", variant="primary")
+            with Horizontal(classes="botones", id="autoeval"):
+                yield Button("😎 La sabía", id="sabia", variant="success")
+                yield Button("😅 No la sabía", id="nosabia", variant="error")
+            yield Static("", id="correccion")
+            with Horizontal(classes="botones", id="seguir"):
+                yield Button("➡ Siguiente", id="siguiente", variant="primary")
+            with Horizontal(classes="botones", id="final"):
+                yield Button("🔁 Repetir los fallos", id="repetir", variant="primary")
+                yield Button("🏠 Volver", id="volver")
+
+    def on_mount(self) -> None:
+        self.query_one("#barra", ProgressBar).update(total=max(1, len(self.preguntas)), progress=0)
+        self.mostrar()
+
+    def ocultar_todo(self) -> None:
+        for ident in ("#opciones", "#vf", "#corta", "#autoeval", "#seguir", "#final"):
+            self.query_one(ident).display = False
+
+    def mostrar(self) -> None:
+        self.respondida = False
+        self.ocultar_todo()
+        correccion = self.query_one("#correccion", Static)
+        correccion.update("")
+        if self.i >= len(self.preguntas):
+            total = len(self.preguntas)
+            nota = round(10 * self.aciertos / max(1, total), 1)
+            anotar_actividad("tests", self.test["asignatura"])
+            self.query_one("#cabecera", Static).update(Text(f"✅ {self.test['titulo']}", style="bold"))
+            if self.parcial:
+                cuenta = ""
+                animo = ("¡Fallos superados! 🌿" if not self.falladas
+                         else "Quedan algunas por afianzar 🌱")
+            else:
+                guardar_resultado(self.test, self.aciertos, total)
+                cuenta = f"  ·  nota {nota}"
+                animo = ("¡Matrícula! @ESTUDIO_EMOJI@🎉" if nota >= 9 else "¡Muy bien! 🌿" if nota >= 7
+                         else "¡Vas bien! Repasa los fallos 🌱" if nota >= 5 else "Repásalo con calma, lo vas a sacar 💛")
+            self.query_one("#pregunta", Static).update(Text.assemble(
+                "🎉 ", (f"Has acertado {self.aciertos} de {total}", "bold"), f"{cuenta}\n\n{animo}"))
+            self.query_one("#final").display = True
+            self.query_one("#repetir").display = bool(self.falladas)
+            return
+        p = self.preguntas[self.i]
+        self.query_one("#cabecera", Static).update(Text.assemble(
+            (f"✅ {self.test['titulo']}", "bold"),
+            f"  ·  {self.test['asignatura']}  ·  pregunta {self.i + 1} de {len(self.preguntas)}"))
+        self.query_one("#pregunta", Static).update(Text(f"❓ {p['enunciado']}"))
+        tipo = p.get("tipo")
+        if tipo == "opciones":
+            self.query_one("#opciones").display = True
+            for j in range(len(LETRAS)):
+                b = self.query_one(f"#o{j}", Button)
+                if j < len(p["opciones"]):
+                    b.label = Text(f"{LETRAS[j]})  {p['opciones'][j]}")
+                    b.display = True
+                    b.disabled = False
+                    b.variant = "default"
+                else:
+                    b.display = False
+        elif tipo == "vf":
+            self.query_one("#vf").display = True
+        else:
+            self.query_one("#corta").display = True
+
+    def corregir(self, acierto: bool, correcta: str) -> None:
+        self.respondida = True
+        p = self.preguntas[self.i]
+        if acierto:
+            self.aciertos += 1
+            cabeza = Text.assemble("✅ ", ("¡Correcto!", "bold"))
+        else:
+            self.falladas.append(p)
+            cabeza = Text.assemble("❌ ", ("No era esa.", "bold"), " La correcta: ", (correcta, "bold"))
+        explicacion = p.get("explicacion", "")
+        self.query_one("#correccion", Static).update(
+            Text.assemble(cabeza, f"\n\n💡 {explicacion}" if explicacion else ""))
+        self.query_one("#vf").display = False
+        self.query_one("#corta").display = False
+        self.query_one("#autoeval").display = False
+        self.query_one("#seguir").display = True
+        self.query_one("#barra", ProgressBar).update(progress=self.i + 1)
+
+    def on_button_pressed(self, evento: Button.Pressed) -> None:
+        b = evento.button.id or ""
+        p = self.preguntas[self.i] if self.i < len(self.preguntas) else {}
+        if b.startswith("o") and b[1:].isdigit() and not self.respondida:
+            elegida = int(b[1:])
+            correcta = p["correcta"]
+            for j in range(len(p.get("opciones", []))):
+                boton = self.query_one(f"#o{j}", Button)
+                boton.disabled = True
+                if j == correcta:
+                    boton.variant = "success"
+                elif j == elegida:
+                    boton.variant = "error"
+            texto = f"{LETRAS[correcta]}) {p['opciones'][correcta]}"
+            self.corregir(elegida == correcta, texto)
+        elif b in ("v", "f") and not self.respondida:
+            correcta = p["correcta"]
+            self.corregir((b == "v") == correcta, "Verdadero" if correcta else "Falso")
+        elif b == "ver-corta":
+            self.query_one("#corta").display = False
+            self.query_one("#correccion", Static).update(
+                Text.assemble("📝 ", ("Respuesta:", "bold"), f" {p.get('respuesta', '')}"))
+            self.query_one("#autoeval").display = True
+        elif b in ("sabia", "nosabia") and not self.respondida:
+            self.corregir(b == "sabia", str(p.get("respuesta", "")))
+        elif b == "siguiente":
+            self.i += 1
+            self.mostrar()
+        elif b == "repetir":
+            self.app.switch_screen(HacerTest(self.test, self.falladas))
+        elif b == "volver":
+            self.action_volver()
+
+    def action_volver(self) -> None:
+        self.app.pop_screen()
+
+
+class Repasador(App):
+    TITLE = "Repaso"
+    CSS = """
+    Screen { align: center middle; }
+    TabbedContent { height: 1fr; max-width: 110; }
+    ContentSwitcher { height: 1fr; }
+    TabPane { height: 1fr; padding: 0; }
+    .caja {
+        width: 100%; max-width: 110; height: 1fr;
+        padding: 0 2; border: round ansi_yellow;
+    }
+    .tenue { color: $text-muted; margin: 1 0; }
+    OptionList { height: auto; max-height: 100%; border: round ansi_bright_black; }
+    OptionList:focus { border: round ansi_yellow; }
+    /* Pasar el ratón / elegir: solo colores ANSI (en las Textual antiguas el
+       hover salía en negro puro con el texto oscuro). ANSI 0 = fondo. */
+    OptionList > .option-list--option-hover { background: ansi_black; color: ansi_default; }
+    OptionList > .option-list--option-highlighted { background: ansi_yellow; color: ansi_black; text-style: bold; }
+    OptionList:focus > .option-list--option-highlighted { background: ansi_yellow; color: ansi_black; text-style: bold; }
+    #progreso-texto { margin: 1 0; }
+    #hoy-linea { width: 100%; max-width: 110; padding: 0 2; color: ansi_green; }
+    .dia { margin-top: 1; }
+    .agrupar { height: auto; margin-bottom: 1; }
+    .agrupar Button { margin-right: 1; }
+    .bloque { margin: 1 0 0 0; }
+    #cabecera { margin-top: 1; }
+    #pregunta { padding: 0 1; margin-top: 1; border: round ansi_yellow; text-style: bold; }
+    #respuesta, #correccion { padding: 0 1; margin-top: 1; }
+    #respuesta { border: round ansi_green; }
+    #opciones { height: auto; margin-top: 1; }
+    .opcion { width: 100%; margin: 0 0 1 0; content-align: left middle; }
+    .botones { height: auto; align: center middle; margin-top: 1; }
+    Button { margin: 0 1; }
+    /* Desactivados: sin mezcla RGB de opacidad (Textual 4) */
+    Button:disabled { background: ansi_default; color: ansi_white; text-style: italic; text-opacity: 100%; opacity: 100%; }
+    /* Botones de color: el texto en el tono del fondo (ANSI 0) se lee sobre cualquier acento */
+    Button.-primary { background: ansi_blue; color: ansi_black; }
+    Button.-primary:hover { background: ansi_bright_blue; color: ansi_black; text-style: bold; }
+    Button.-primary:disabled { background: ansi_blue; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+    Button.-success { background: ansi_green; color: ansi_black; }
+    Button.-success:hover { background: ansi_bright_green; color: ansi_black; text-style: bold; }
+    Button.-success:disabled { background: ansi_green; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+    Button.-error { background: ansi_red; color: ansi_black; }
+    Button.-error:hover { background: ansi_bright_red; color: ansi_black; text-style: bold; }
+    Button.-error:disabled { background: ansi_red; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+    Button.-warning { background: ansi_yellow; color: ansi_black; }
+    Button.-warning:hover { background: ansi_bright_yellow; color: ansi_black; text-style: bold; }
+    Button.-warning:disabled { background: ansi_yellow; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+    """
+
+    def __init__(self) -> None:
+        # Colores del terminal: sigue a la paleta Espresso o Latte.
+        super().__init__(ansi_color=True)
+
+    def on_mount(self) -> None:
+        # Colores ANSI del terminal: «textual-ansi» en las versiones antiguas de
+        # Textual y «ansi-dark» en las nuevas (Arch trae la 8). ANSI 0 = fondo.
+        self.theme = next((n for n in ("textual-ansi", "ansi-dark") if n in self.available_themes), self.theme)
+        recuperar_progreso_antiguo()
+        self.push_screen(Inicio())
+
+
+if __name__ == "__main__":
+    Repasador().run()

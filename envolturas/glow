@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# TermStudy · glow con el estilo del Estudio.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+real="$(ts_real glow)" || { echo "No encuentro glow." >&2; exit 127; }
+exec "$real" --config "$TS/config/glow/glow.yml" "$@"

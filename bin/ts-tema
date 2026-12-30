@@ -1,0 +1,704 @@
+#!/usr/bin/env python3
+"""🎨 Elegir el tema de colores del Estudio.
+
+Cada tema es una pareja oscuro/claro que sigue cambiando sola con el modo de
+KDE. Se guarda en ~/.local/share/termstudy/config/ghostty/tema (que la
+config de Ghostty del Estudio incluye con `config-file = ?tema`) y se aplica
+al momento: Ghostty relee su configuración al recibir la señal USR2 (solo
+la ventana del Estudio: los Ghostty del usuario no se tocan).
+
+  ts-tema            ventanita para elegir con el ratón
+  ts-tema --abrir    la abre flotando encima de la pestaña actual (botón 🎨)
+  ts-tema <id>       aplica ese tema sin preguntar (@TEMAS_DEFECTO@…)
+  ts-tema --reaplicar  vuelve a escribir el elegido (lo usa el instalador:
+                     así una actualización de las paletas llega sin perder
+                     la elección)
+  ts-tema --probar TEMAS.toml ID [claro|oscuro]
+                     pone un tema de prueba (sin elegirlo) para verlo en la
+                     ventana del Estudio; con claro u oscuro, solo ese modo.
+                     Lo usa /mi-estudio al diseñar los temas del perfil.
+  ts-tema --deshacer   quita el de prueba (de tema o de fondo) y vuelve al
+                     elegido
+
+La imagen de fondo (opcional, apagada de serie) va aparte del tema y se
+rehace sola con sus colores, en claro y en oscuro:
+  ts-tema --fondo            cómo está
+  ts-tema --fondo si|no      deja el que se está probando (o vuelve a poner el
+                             último) o lo quita
+  ts-tema --fondo-probar RECETA|IMAGEN [claro|oscuro]
+                             lo enseña sin guardarlo. RECETA: colinas, olas,
+                             hojas o un .toml (formato en tools/fondo.py).
+                             IMAGEN: un PNG o JPEG suyo, que no se modifica.
+                             Ambos, desde ~/Estudio, Descargas o Imágenes.
+
+Con Rio, el tema elegido se copia en config/rio/themes/estudio-claro.toml y
+estudio-oscuro.toml, que la config de Rio usa como tema adaptativo. En Windows
+Rio 0.5.2 no sabe el modo al arrancar ni al releer su config (siempre «ninguno»,
+y se queda con sus colores de serie): ahí también se escribe estudio-actual.toml,
+el del modo de Windows, que su config carga como `theme`.
+
+  ts-tema --modo       pone al día lo de Rio con el modo del escritorio; lo
+                     hace ts-ventana al abrir el Estudio
+
+Rio no cambia la imagen al cambiar de claro a oscuro: con fondo, sus colores
+se quedan en los del modo que había al abrir (si no, podría quedar texto
+oscuro sobre fondo oscuro).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+# El instalador usa los módulos del repo (TS_BASE): que no deje __pycache__.
+sys.dont_write_bytecode = True
+
+DATOS = Path.home() / ".local/share/termstudy/datos"
+TEMAS = DATOS / "temas.json"
+ELEGIDO = DATOS / "tema"
+TS = Path.home() / ".local/share/termstudy"
+TEMAS_GHOSTTY = TS / "config/ghostty/themes"
+GHOSTTY = TS / "config/ghostty/tema"
+RIO_TEMAS = TS / "config/rio/temas"
+RIO_ACTIVOS = TS / "config/rio/themes"
+RIO_CONFIG = TS / "config/rio/config.toml"
+PRUEBA = TS / "cache/tema-prueba"
+# La base de TermStudy (tools/ y recetas/); el instalador, antes de copiarla,
+# da la carpeta desde la que instala.
+BASE = Path(os.environ.get("TS_BASE") or TS / "base")
+FONDO = DATOS / "fondo.json"                 # lo elegido
+FONDO_GUARDADO = DATOS / "fondo"             # su receta o su imagen
+FONDO_PRUEBA = TS / "cache/fondo-prueba"     # lo que se está probando
+FONDO_PNG = TS / "cache/fondo"
+MARCA_RIO = "# fondo (ts-tema)"
+# Lo añadido a un archivo sin salto final: al quitarlo se va también el salto.
+MARCA_RIO_FINAL = "# fondo (ts-tema, sin salto)"
+RIO_CON_FONDO = (0, 5, 2)                    # comprobado en su código
+ARCHIVO = re.compile(r"(receta)-[0-9a-f]{10}\.toml|(imagen)-[0-9a-f]{10}\.bin")
+
+
+def cargar() -> list[dict]:
+    try:
+        return json.loads(TEMAS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def actual() -> str:
+    try:
+        return ELEGIDO.read_text(encoding="utf-8").strip() or "@TEMAS_DEFECTO@"
+    except OSError:
+        return "@TEMAS_DEFECTO@"
+
+
+def aplicar(tema: dict) -> bool:
+    """Pone el tema. True si además se ve la imagen de fondo."""
+    GHOSTTY.parent.mkdir(parents=True, exist_ok=True)
+    fondo = fondo_de(tema)
+    modo = (fondo or {}).get("modo", "")
+    rutas = {m: TEMAS_GHOSTTY / tema[m] for m in ("claro", "oscuro")}
+    for m in ("claro", "oscuro"):
+        copia = TEMAS_GHOSTTY / f"fondo-{m}"
+        if fondo is None or not rutas[m].is_file():      # (en Windows no hay Ghostty)
+            copia.unlink(missing_ok=True)
+            continue
+        # Ghostty admite la imagen dentro del archivo de tema: así cada modo
+        # lleva la suya.
+        texto = rutas[m].read_text(encoding="utf-8").rstrip("\n")
+        copia.write_text(f"{texto}\n\n# Imagen de fondo (ts-tema --fondo).\n"
+                         f"background-image = {fondo[m]}\n"
+                         f"background-image-fit = cover\n"
+                         f"background-image-opacity = 1\n", encoding="utf-8")
+        rutas[m] = copia
+    valor = str(rutas[modo]) if modo else f"light:{rutas['claro']},dark:{rutas['oscuro']}"
+    GHOSTTY.write_text(
+        f"# Tema elegido con 🎨 ({tema['nombre']}). Lo escribe ts-tema.\n"
+        f"theme = {valor}\n",
+        encoding="utf-8")
+    ELEGIDO.write_text(tema["id"] + "\n", encoding="utf-8")
+    en_rio = aplicar_rio(tema, fondo)
+    recargar_ghostty()
+    return fondo is not None and (en_rio or terminal() != "rio")
+
+
+def recargar_ghostty() -> None:
+    """Ghostty relee su configuración con USR2 (en Windows no hay Ghostty: Rio
+    relee la suya sola al tocarla)."""
+    if os.name != "nt":
+        subprocess.run(["pkill", "-USR2", "-f", "--", "--class=@ESTUDIO_ID@"], check=False)
+
+
+def aplicar_rio(tema: dict, fondo: dict | None = None) -> bool:
+    """True si la imagen ha quedado puesta en la config de Rio."""
+    if not RIO_TEMAS.is_dir():
+        return False
+    RIO_ACTIVOS.mkdir(parents=True, exist_ok=True)
+    # Con imagen, los dos «modos» de Rio llevan los colores del de la imagen.
+    fijo = ""
+    if fondo and rio_admite():
+        modo = fondo["modo"] or modo_sistema()
+        if fondo_rio(fondo[modo]):
+            fijo = modo
+    if not fijo:
+        fondo_rio(None)
+    for modo, archivo in (("claro", tema["claro"]), ("oscuro", tema["oscuro"])):
+        origen = RIO_TEMAS / f"{tema[fijo] if fijo else archivo}.toml"
+        if origen.is_file():
+            (RIO_ACTIVOS / f"estudio-{modo}.toml").write_text(
+                origen.read_text(encoding="utf-8"), encoding="utf-8")
+    fijar_actual(fijo)
+    # Rio relee al cambiar su config: se le da un toque.
+    if RIO_CONFIG.is_file():
+        RIO_CONFIG.touch()
+    return bool(fijo)
+
+
+def modo_windows() -> str:
+    """«claro» u «oscuro», el modo de las aplicaciones de Windows."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return "claro" if winreg.QueryValueEx(k, "AppsUseLightTheme")[0] else "oscuro"
+    except OSError:
+        return "oscuro"
+
+
+def fijar_actual(modo: str = "") -> None:
+    """En Windows, estudio-actual.toml = el tema del modo de ahora (ver arriba)."""
+    if os.name != "nt":
+        return
+    origen = RIO_ACTIVOS / f"estudio-{modo or modo_windows()}.toml"
+    if origen.is_file():
+        (RIO_ACTIVOS / "estudio-actual.toml").write_text(
+            origen.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def modo_sistema() -> str:
+    """«claro» u «oscuro»: el del escritorio (si no lo dice, oscuro)."""
+    if os.name == "nt":
+        return modo_windows()
+    try:
+        r = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+             "--object-path", "/org/freedesktop/portal/desktop", "--method",
+             "org.freedesktop.portal.Settings.Read", "org.freedesktop.appearance", "color-scheme"],
+            capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return "oscuro"
+    return "claro" if re.search(r"uint32 [02]\b", r.stdout) else "oscuro"
+
+
+# ── Imagen de fondo ─────────────────────────────────────────────────────
+
+def generador():
+    """tools/fondo.py de la base."""
+    if str(BASE / "tools") not in sys.path:
+        sys.path.insert(0, str(BASE / "tools"))
+    import fondo
+    return fondo
+
+
+def leer_fondo(ruta: Path) -> dict | None:
+    """fondo.json o el estado.json de la prueba; si está dañado, como si no estuviera."""
+    try:
+        d = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not (isinstance(d, dict) and d.get("tipo") in ("receta", "imagen")
+            and isinstance(d.get("nombre"), str) and isinstance(d.get("archivo"), str)
+            and d.get("modo", "") in ("", "claro", "oscuro")):
+        return None
+    m = ARCHIVO.fullmatch(d["archivo"])
+    return d if m and d["tipo"] in m.groups() else None
+
+
+def estado() -> tuple[dict | None, Path | None, bool]:
+    """Lo que hay que enseñar: (datos, su archivo, si es de prueba)."""
+    prueba = leer_fondo(FONDO_PRUEBA / "estado.json")
+    if prueba and (FONDO_PRUEBA / prueba["archivo"]).is_file():
+        return prueba, FONDO_PRUEBA / prueba["archivo"], True
+    elegido = leer_fondo(FONDO)
+    if elegido and elegido.get("activo"):
+        return elegido, FONDO_GUARDADO / elegido["archivo"], False
+    return None, None, False
+
+
+def escribir(ruta: Path, contenido: bytes) -> None:
+    """De un golpe: nunca queda un archivo a medias."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    nuevo = ruta.with_name(ruta.name + ".nuevo")
+    nuevo.write_bytes(contenido)
+    nuevo.replace(ruta)
+
+
+def borrar(rutas) -> None:
+    for ruta in rutas:
+        try:
+            ruta.unlink()
+        except OSError:
+            pass
+
+
+def pintar_fondo(tema: dict, tipo: str, archivo: Path) -> dict:
+    """Los PNG de ese fondo con ese tema: {"claro": ruta, "oscuro": ruta}."""
+    gen = generador()
+    import foto
+    contenido = archivo.read_bytes()
+    entrada, pintar = (gen.cargar(archivo), gen.pintar) if tipo == "receta" \
+        else (contenido, foto.pintar_foto)
+    codigo = Path(gen.__file__).read_bytes() + Path(foto.__file__).read_bytes()
+    res = {}
+    for m in ("claro", "oscuro"):
+        paleta = tema[f"paleta_{m}"]
+        huella = hashlib.sha256(contenido + json.dumps(paleta, sort_keys=True).encode()
+                                + codigo).hexdigest()[:12]
+        # El nombre cambia con el contenido: los terminales guardan la
+        # imagen por su ruta.
+        png = FONDO_PNG / f"{tema['id']}-{m}-{huella}.png"
+        # Va tal cual a la config del terminal.
+        if any(c == '"' or ord(c) < 32 or ord(c) == 127 for c in str(png)):
+            raise gen.ErrorFondo("la carpeta de tu usuario tiene un carácter que no admite la imagen")
+        if not png.is_file():
+            escribir(png, pintar(entrada, paleta))
+        res[m] = png
+    return res
+
+
+def fondo_de(tema: dict, aviso: bool = True) -> dict | None:
+    """{"claro": png, "oscuro": png, "modo": …} o None."""
+    datos, archivo, _ = estado()
+    if datos is None:
+        return None
+    try:
+        res = pintar_fondo(tema, datos["tipo"], archivo)
+    except Exception as e:  # sin fondo antes que sin tema
+        if aviso:
+            print(f"⚠ No puedo poner el fondo: {e}")
+        return None
+    borrar(v for v in FONDO_PNG.glob("*.png") if v not in res.values())
+    return res | {"modo": datos.get("modo", "")}
+
+
+def version_rio() -> tuple[int, ...]:
+    if os.name == "nt":
+        return RIO_CON_FONDO                      # la fijada por el instalador
+    try:
+        r = subprocess.run(["rio", "--version"], capture_output=True, text=True, timeout=5)
+        m = re.search(r"(\d+)\.(\d+)\.(\d+)", r.stdout)
+    except (OSError, subprocess.SubprocessError):
+        return (0,)
+    return tuple(int(n) for n in m.groups()) if m else (0,)
+
+
+def rio_admite() -> bool:
+    return version_rio() >= RIO_CON_FONDO
+
+
+def fondo_rio(imagen: Path | None) -> bool:
+    """Pone o quita la línea de la imagen en [window] de la config de Rio."""
+    try:
+        texto = RIO_CONFIG.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    limpio = re.sub(r"\r?\n[^\r\n]*" + re.escape(MARCA_RIO_FINAL), "", texto)
+    lineas = [x for x in limpio.splitlines(keepends=True) if MARCA_RIO not in x]
+    nuevo = "".join(lineas)
+    if imagen is not None:
+        fin = "\r\n" if "\r\n" in texto else "\n"
+        ruta = json.dumps(imagen.as_posix(), ensure_ascii=False)
+        linea = f"background-image = {{ path = {ruta}, opacity = 1.0 }}"
+        donde = next((i + 1 for i, x in enumerate(lineas)
+                      if re.fullmatch(r"\s*\[window\]\s*(#.*)?", x.rstrip("\r\n").lstrip("\ufeff"))), None)
+        pongo = [linea]
+        if donde is None:
+            donde, pongo = len(lineas), ["[window]", linea]
+        antes, despues = "".join(lineas[:donde]), "".join(lineas[donde:])
+        if not antes or antes.endswith("\n"):
+            bloque = "".join(f"{x} {MARCA_RIO}{fin}" for x in pongo)
+        else:
+            bloque = "".join(f"{fin}{x} {MARCA_RIO_FINAL}" for x in pongo)
+        nuevo = antes + bloque + despues
+        try:
+            puesta = tomllib.loads(nuevo.lstrip("\ufeff"))["window"]["background-image"]["path"]
+        except (tomllib.TOMLDecodeError, KeyError, TypeError):
+            return False
+        if puesta != imagen.as_posix():
+            return False
+    if nuevo != texto:
+        RIO_CONFIG.write_bytes(nuevo.encode("utf-8"))
+    return True
+
+
+def terminal() -> str:
+    try:
+        return (DATOS / "terminal").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "ghostty"
+
+
+def solo_app() -> bool:
+    try:
+        return (DATOS / "superficie").read_text(encoding="utf-8").strip() == "app"
+    except OSError:
+        return False
+
+
+def nombre_fondo(datos: dict) -> str:
+    return f"{'tu imagen' if datos['tipo'] == 'imagen' else 'dibujo'} «{datos['nombre']}»"
+
+
+def avisar_rio(visto: bool) -> None:
+    if visto or terminal() != "rio":
+        return
+    if not rio_admite():
+        print("✗ Tu versión de Rio no admite imagen de fondo: se queda liso.")
+    else:
+        print("✗ No he podido ponerlo en esta ventana: se queda lisa.")
+
+
+def fondo_orden(tema: dict, valor: str) -> int:
+    """ts-tema --fondo [si|no]"""
+    elegido = leer_fondo(FONDO)
+    prueba = leer_fondo(FONDO_PRUEBA / "estado.json")
+    if not valor:
+        if prueba:
+            print(f"🌄 Fondo: probando {nombre_fondo(prueba)} (--fondo si lo deja, --deshacer lo quita)")
+        elif elegido and elegido.get("activo"):
+            print(f"🌄 Fondo: puesto, {nombre_fondo(elegido)}")
+        elif elegido:
+            print(f"🌄 Fondo: liso (guardado: {nombre_fondo(elegido)}; --fondo si lo vuelve a poner)")
+        else:
+            print("🌄 Fondo: liso (ts-tema --fondo-probar colinas|olas|hojas para ver dibujos)")
+        return 0
+    if valor == "si":
+        if prueba:
+            datos = {k: v for k, v in prueba.items() if k != "modo"}
+            origen = FONDO_PRUEBA / datos["archivo"]
+        elif elegido:
+            datos, origen = elegido, FONDO_GUARDADO / elegido["archivo"]
+        else:
+            print("✗ Aún no hay dibujo: prueba uno con ts-tema --fondo-probar colinas|olas|hojas")
+            return 1
+        try:
+            pintar_fondo(tema, datos["tipo"], origen)
+            contenido = origen.read_bytes()
+        except Exception:
+            print(f"✗ No puedo poner {nombre_fondo(datos)}: falta lo que guardé o está dañado. "
+                  "Vuelve a probarlo con ts-tema --fondo-probar.")
+            return 1
+        guardar_fondo(datos | {"activo": True}, contenido)
+    elif elegido:
+        guardar_fondo(elegido | {"activo": False})
+    shutil.rmtree(FONDO_PRUEBA, ignore_errors=True)
+    visto = aplicar(tema)
+    if valor == "si":
+        print(f"🌄 Fondo puesto: {nombre_fondo(datos)}")
+        avisar_rio(visto)
+    else:
+        print("🌄 Fondo liso")
+    return 0
+
+
+def guardar_fondo(datos: dict, contenido: bytes | None = None) -> None:
+    """fondo.json y, con `contenido`, su archivo (se quitan los anteriores)."""
+    if contenido is not None:
+        escribir(FONDO_GUARDADO / datos["archivo"], contenido)
+    escribir(FONDO, (json.dumps(datos, ensure_ascii=False) + "\n").encode("utf-8"))
+    if contenido is not None:
+        borrar(v for v in FONDO_GUARDADO.iterdir()
+               if v.name != datos["archivo"] and ARCHIVO.fullmatch(v.name))
+
+
+def carpetas_permitidas() -> list[Path]:
+    """De dónde se puede coger una receta o una imagen (rutas reales)."""
+    casa = Path.home()
+    res = [casa / "Estudio", TS, BASE / "recetas/fondos"]
+    res += [casa / n for n in ("Descargas", "Downloads", "Imágenes", "Pictures")]
+    if os.name == "nt":
+        res += [casa / "OneDrive/Pictures", casa / "OneDrive/Imágenes"]
+    try:
+        dirs = (casa / ".config/user-dirs.dirs").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        dirs = ""
+    for valor in re.findall(r'^XDG_(?:DOWNLOAD|PICTURES)_DIR="([^"\n]+)"', dirs, re.M):
+        ruta = Path(re.sub(r"^\$HOME(?=/|$)", lambda _: casa.as_posix(), valor))
+        if ruta.is_absolute():
+            res.append(ruta)
+    reales = []
+    for ruta in res:
+        try:
+            real = ruta.resolve()
+            # Ni HOME entero ni nada que lo contenga.
+            if not casa.resolve().is_relative_to(real):
+                reales.append(real)
+        except (OSError, RuntimeError):
+            pass
+    return reales
+
+
+def preparar_fondo(cual: str) -> tuple[dict, bytes]:
+    """Comprueba una receta o una imagen: (cómo se guarda, qué se guarda)."""
+    gen = generador()
+    ruta = BASE / "recetas/fondos" / f"{cual}.toml"
+    if not (re.fullmatch(r"[a-z0-9-]+", cual) and ruta.is_file()):
+        ruta = Path(cual).expanduser()
+    if not ruta.is_file():
+        raise gen.ErrorFondo(f"no encuentro «{cual}» (dibujos de ejemplo: colinas, olas, hojas)")
+    real = ruta.resolve()
+    if not any(real.is_relative_to(c) for c in carpetas_permitidas()):
+        raise gen.ErrorFondo("Ponla en tu carpeta Estudio y vuelve a probar")
+    if ruta.suffix.lower() == ".toml":
+        gen.cargar(real)
+        tipo, nombre, contenido, ext = "receta", ruta.stem, real.read_bytes(), "toml"
+    else:
+        import foto
+        tipo, nombre, contenido, ext = "imagen", ruta.name, foto.importar(real), "bin"
+    nombre = nombre.encode("utf-8", "replace").decode("utf-8")
+    archivo = f"{tipo}-{hashlib.sha256(contenido).hexdigest()[:10]}.{ext}"
+    return {"tipo": tipo, "nombre": nombre, "archivo": archivo}, contenido
+
+
+def fondo_probar(tema: dict, cual: str, modo: str = "") -> int:
+    if terminal() == "rio" and not rio_admite():
+        print("✗ Tu versión de Rio no admite imagen de fondo: se queda como está.")
+        return 1
+    try:
+        datos, contenido = preparar_fondo(cual)
+        # Se dibuja antes de tocar la prueba que hubiera.
+        with tempfile.TemporaryDirectory(prefix="ts-fondo-") as tmp:
+            copia = Path(tmp) / datos["archivo"]
+            copia.write_bytes(contenido)
+            pintar_fondo(tema, datos["tipo"], copia)
+    except Exception as e:
+        print(f"✗ {e}")
+        return 1
+    shutil.rmtree(FONDO_PRUEBA, ignore_errors=True)
+    escribir(FONDO_PRUEBA / datos["archivo"], contenido)
+    escribir(FONDO_PRUEBA / "estado.json",
+             json.dumps(datos | {"modo": modo}, ensure_ascii=False).encode("utf-8"))
+    if not aplicar(tema):
+        shutil.rmtree(FONDO_PRUEBA, ignore_errors=True)
+        aplicar(tema)
+        print("✗ No he podido ponerlo: se queda como estaba.")
+        return 1
+    print(f"🌄 De prueba: {nombre_fondo(datos)}. --fondo si lo deja; --deshacer lo quita.")
+    return 0
+
+
+def fondo_del_perfil() -> None:
+    """La primera vez, el dibujo que pida el perfil ([fondo] receta)."""
+    receta = "@FONDO_RECETA@"
+    if not receta or receta.startswith("@") or leer_fondo(FONDO):
+        return
+    try:
+        datos, contenido = preparar_fondo(receta)
+        guardar_fondo(datos | {"activo": True}, contenido)
+    except Exception as e:
+        print(f"⚠ No puedo poner el fondo del perfil: {e}")
+
+
+def probar(toml: str, ident: str, modo: str = "") -> int:
+    """Un tema de un temas.toml cualquiera, solo para verlo (no se elige)."""
+    sys.path.insert(0, str(TS / "base/tools"))
+    import temas as gen
+
+    try:
+        datos = gen.cargar(Path(toml))
+    except (OSError, ValueError) as e:
+        print(f"✗ No puedo leer {toml}: {e}")
+        return 1
+    tema = next((x for x in datos["tema"] if x["id"] == ident), None)
+    if tema is None:
+        print("✗ Ese tema no está. Hay: " + ", ".join(x["id"] for x in datos["tema"]))
+        return 1
+    PRUEBA.mkdir(parents=True, exist_ok=True)
+    fondo_rio(None)                      # el de prueba se ve sin imagen
+    archivos = {}
+    for m in ("oscuro", "claro"):
+        archivos[m] = PRUEBA / f"prueba-{m}"
+        archivos[m].write_text(gen.tema_ghostty(tema["nombre"], tema["nota"], m, tema[m]),
+                               encoding="utf-8", newline="\n")
+        if RIO_TEMAS.is_dir():
+            RIO_ACTIVOS.mkdir(parents=True, exist_ok=True)
+            texto = gen.tema_rio(tema["nombre"], tema["nota"], m, tema[modo or m])
+            (RIO_ACTIVOS / f"estudio-{m}.toml").write_text(texto, encoding="utf-8")
+    fijar_actual()
+    if modo in ("claro", "oscuro"):
+        linea = f"theme = {archivos[modo]}"
+    else:
+        linea = f"theme = light:{archivos['claro']},dark:{archivos['oscuro']}"
+    GHOSTTY.parent.mkdir(parents=True, exist_ok=True)
+    GHOSTTY.write_text(f"# Tema DE PRUEBA ({tema['nombre']}): ts-tema --deshacer vuelve al elegido.\n"
+                       f"{linea}\n", encoding="utf-8")
+    if RIO_CONFIG.is_file():
+        RIO_CONFIG.touch()
+    recargar_ghostty()
+    print(f"🎨 De prueba: {tema['nombre']}{' (' + modo + ')' if modo else ''}")
+    for a in gen.avisos({"tema": [tema]}):
+        print(f"⚠ contraste bajo: {a}")
+    return 0
+
+
+def yo() -> list[str]:
+    """Este mismo programa (en Windows, un script que lanza el Python propio)."""
+    ruta = str(Path(sys.argv[0]).resolve())
+    return [sys.executable, ruta] if os.name == "nt" else [ruta]
+
+
+def abrir_flotando() -> int:
+    """La ventanita encima de la pestaña en la que se está."""
+    if not os.environ.get("ZELLIJ") and not os.environ.get("ZELLIJ_SESSION_NAME"):
+        return subprocess.call(yo())
+    return subprocess.call([
+        "zellij", "action", "new-pane", "--floating", "--close-on-exit",
+        "--name", "🎨 Tema del Estudio", "--width", "68", "--height", "36",
+        "--x", "15%", "--y", "8%", "--"] + yo())
+
+
+def main() -> int:
+    temas = cargar()
+    if len(sys.argv) > 1 and sys.argv[1] == "--abrir":
+        return abrir_flotando()
+    ahora = next((t for t in temas if t["id"] == actual()), None) \
+        or next((t for t in temas if t["id"] == "@TEMAS_DEFECTO@"), None)
+    if len(sys.argv) > 1 and sys.argv[1] == "--modo":
+        if ahora is not None and terminal() == "rio" and estado()[0] is not None:
+            aplicar_rio(ahora, fondo_de(ahora))
+        else:
+            fijar_actual()
+        return 0
+    if len(sys.argv) > 1 and sys.argv[1].startswith("--fondo"):
+        resto = sys.argv[2:]
+        if solo_app():
+            print("✗ Esto es para la ventana del Estudio en el terminal; en la app, el dibujo viene "
+                  "con algunos temas de 🎨, como 💮 Cerezo y ginkgo.")
+            return 1
+        if ahora is not None and sys.argv[1] == "--fondo" and resto in ([], ["si"], ["no"]):
+            return fondo_orden(ahora, "".join(resto))
+        if ahora is not None and sys.argv[1] == "--fondo-probar" and len(resto) in (1, 2) \
+                and resto[1:] in ([], ["claro"], ["oscuro"]):
+            return fondo_probar(ahora, *resto)
+        print("Uso: ts-tema --fondo [si|no] · ts-tema --fondo-probar RECETA|IMAGEN [claro|oscuro]")
+        return 2
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "--probar":
+        return probar(*sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] in ("--reaplicar", "--deshacer"):
+        shutil.rmtree(FONDO_PRUEBA, ignore_errors=True)
+        if ahora is not None:
+            if sys.argv[1] == "--reaplicar":
+                fondo_del_perfil()
+            aplicar(ahora)
+        return 0
+    if len(sys.argv) > 1:
+        elegido = next((t for t in temas if t["id"] == sys.argv[1]), None)
+        if elegido is None:
+            print("Temas: " + ", ".join(t["id"] for t in temas))
+            return 1
+        shutil.rmtree(FONDO_PRUEBA, ignore_errors=True)
+        aplicar(elegido)
+        print(f"🎨 Tema: {elegido['nombre']}")
+        return 0
+
+    from rich.text import Text
+    from textual.app import App, ComposeResult
+    from textual.containers import Horizontal, VerticalScroll
+    from textual.widgets import Button, OptionList, Static
+    from textual.widgets.option_list import Option
+
+    def muestra(colores: list[str]) -> Text:
+        t = Text()
+        for c in colores:
+            t.append("   ", style=f"on {c}")
+        return t
+
+    class Selector(App):
+        CSS = """
+        Screen { padding: 0 1; }
+        #titulo { margin: 1 0 0 0; text-style: bold; }
+        .tenue { color: $text-muted; }
+        OptionList { height: auto; border: round ansi_bright_black; margin-top: 1; }
+        OptionList:focus { border: round ansi_yellow; }
+        OptionList > .option-list--option-hover { background: ansi_black; color: ansi_default; }
+        OptionList > .option-list--option-highlighted,
+        OptionList:focus > .option-list--option-highlighted {
+            background: ansi_yellow; color: ansi_black; text-style: bold;
+        }
+        Horizontal { height: auto; align: center middle; margin-top: 1; }
+        /* Desactivados: sin mezcla RGB de opacidad (Textual 4) */
+        Button:disabled { background: ansi_default; color: ansi_white; text-style: italic; text-opacity: 100%; opacity: 100%; }
+        /* Botones de color: el texto en el tono del fondo (ANSI 0) se lee sobre cualquier acento */
+        Button.-primary { background: ansi_blue; color: ansi_black; }
+        Button.-primary:hover { background: ansi_bright_blue; color: ansi_black; text-style: bold; }
+        Button.-primary:disabled { background: ansi_blue; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-success { background: ansi_green; color: ansi_black; }
+        Button.-success:hover { background: ansi_bright_green; color: ansi_black; text-style: bold; }
+        Button.-success:disabled { background: ansi_green; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-error { background: ansi_red; color: ansi_black; }
+        Button.-error:hover { background: ansi_bright_red; color: ansi_black; text-style: bold; }
+        Button.-error:disabled { background: ansi_red; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        Button.-warning { background: ansi_yellow; color: ansi_black; }
+        Button.-warning:hover { background: ansi_bright_yellow; color: ansi_black; text-style: bold; }
+        Button.-warning:disabled { background: ansi_yellow; color: ansi_black; text-opacity: 100%; opacity: 100%; }
+        """
+
+        def __init__(self) -> None:
+            super().__init__(ansi_color=True)
+
+        def compose(self) -> ComposeResult:
+            with VerticalScroll():
+                yield Static("🎨 Elige los colores del Estudio", id="titulo")
+                yield Static("Cada tema tiene versión oscura y clara: cambia sola con KDE.",
+                             classes="tenue")
+                yield OptionList(id="temas")
+                with Horizontal():
+                    yield Button("✕ Cerrar", id="cerrar")
+
+        def on_mount(self) -> None:
+            # Colores ANSI del terminal: «textual-ansi» en las versiones antiguas de
+            # Textual y «ansi-dark» en las nuevas (Arch trae la 8). ANSI 0 = fondo.
+            self.theme = next((n for n in ("textual-ansi", "ansi-dark") if n in self.available_themes), self.theme)
+            self.pintar()
+
+        def pintar(self) -> None:
+            lista = self.query_one("#temas", OptionList)
+            lista.clear_options()
+            ahora = actual()
+            for i, t in enumerate(temas):
+                linea = Text()
+                linea.append(f"{t['nombre']}", style="bold")
+                if t["id"] == ahora:
+                    linea.append("  ✓ el de ahora", style="bold")
+                linea.append(f"\n  {t['nota']}\n  ", style="")
+                linea.append_text(muestra(t["muestra_oscuro"]))
+                linea.append("  ")
+                linea.append_text(muestra(t["muestra_claro"]))
+                lista.add_option(Option(linea, id=f"t{i}"))
+                if t["id"] == ahora:
+                    lista.highlighted = i
+
+        def on_option_list_option_selected(self, evento: OptionList.OptionSelected) -> None:
+            tema = temas[int((evento.option.id or "t0")[1:])]
+            shutil.rmtree(FONDO_PRUEBA, ignore_errors=True)
+            aplicar(tema)
+            self.pintar()
+            self.notify(f"{tema['nombre']} puesto 🎨", timeout=3)
+
+        def on_button_pressed(self, evento: Button.Pressed) -> None:
+            if evento.button.id == "cerrar":
+                self.exit()
+
+    Selector().run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

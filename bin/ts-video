@@ -1,0 +1,536 @@
+#!/usr/bin/env python3
+"""Vídeos explicativos del Estudio: un archivo HTML que se ve en cualquier
+navegador, sin conexión. Lo usa la skill /video.
+
+  ts-video montar <escenas.js> "<salida.html>" [--rehacer]
+  ts-video revisar "<video.html>" [--tema claro|oscuro]
+
+«montar» junta la plantilla, el motor y las escenas. Solo escribe dentro de
+~/Estudio, con nombre «✨ Vídeo - ….html», y no pisa uno que ya exista salvo
+con --rehacer (que antes deja copia en ~/Estudio/.copias/).
+«revisar» hace capturas de tres momentos de cada capítulo (si hay Chromium,
+Chrome, Edge o Brave) y avisa de errores y de textos pisados o cortados.
+"""
+
+import argparse
+import datetime
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
+from pathlib import Path
+
+HOME = Path.home()
+TS = Path(os.environ.get("TERMSTUDY") or HOME / ".local/share/termstudy")
+ESTUDIO = HOME / "Estudio"
+PREFIJO = "✨ Vídeo - "
+CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+       "img-src data:; base-uri 'none'; form-action 'none'")
+NAVEGADORES = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+               "microsoft-edge", "microsoft-edge-stable", "brave", "brave-browser")
+EN_WINDOWS = ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe",
+              "BraveSoftware/Brave-Browser/Application/brave.exe", "Chromium/Application/chrome.exe")
+NAVEGADORES_OK = frozenset(NAVEGADORES) | {Path(r).name.lower() for r in EN_WINDOWS}
+LIMITE_TOTAL = 85      # segundos para todas las capturas de un vídeo
+LIMITE_CAPTURA = 20
+EN_PARALELO = 4
+VENTANA = "1280,840"   # la escena (720) y los subtítulos (120)
+
+
+class Fallo(Exception):
+    pass
+
+
+# ── Montar ──────────────────────────────────────────────────────────────
+
+def motor() -> Path:
+    """La carpeta del motor: junto a la skill (repo y terminal comparten la
+    misma forma de rutas) o en el plugin de la app."""
+    aqui = Path(__file__).resolve().parent.parent
+    for base in (aqui / "claude/skills/video",
+                 TS / "claude/skills/video",
+                 TS / "datos/plugins-app/termstudy-estudio/skills/video"):
+        if (base / "motor/motor.js").is_file():
+            return base / "motor"
+    raise Fallo("No encuentro el motor de vídeo. Vuelve a ejecutar el instalador de TermStudy.")
+
+
+def solo_codigo(js: str, textos: list | None = None) -> str:
+    """El código de las escenas sin comentarios ni el contenido de los textos,
+    para buscar en él sin confundirse con lo que solo se enseña. Cada texto
+    queda como su número entre comillas, y su contenido va a «textos»."""
+    textos = [] if textos is None else textos
+    fuera = []
+    i, n = 0, len(js)
+    pilas = []   # llaves abiertas dentro de cada ${…} de una plantilla
+
+    def plantilla(i):
+        """Salta el texto de una plantilla desde i; dice si sigue en ${…}."""
+        while i < n:
+            if js[i] == "\\":
+                i += 2
+            elif js[i] == "`":
+                return i + 1, False
+            elif js.startswith("${", i):
+                return i + 2, True
+            else:
+                if js[i] == "\n":
+                    fuera.append("\n")
+                i += 1
+        return i, False
+
+    while i < n:
+        c = js[i]
+        if js.startswith("//", i):
+            while i < n and js[i] != "\n":
+                i += 1
+        elif js.startswith("/*", i):
+            fin = js.find("*/", i + 2)
+            fin = n if fin < 0 else fin + 2
+            fuera.append(" " + "\n" * js.count("\n", i, fin))
+            i = fin
+        elif c in "\"'":
+            i += 1
+            desde = i
+            while i < n and js[i] not in (c, "\n"):
+                i += 2 if js[i] == "\\" else 1
+            fuera.append(f"{c}{len(textos)}{c}")
+            textos.append(js[desde:i])
+            i += 1
+        elif c == "`" or (c == "}" and pilas and pilas[-1] == 0):
+            if c == "}":
+                pilas.pop()
+            desde = i + 1
+            i, sigue = plantilla(i + 1)
+            fuera.append(f" `{len(textos)}` ")
+            textos.append(js[desde:i - (2 if sigue else 1)])
+            if sigue:
+                pilas.append(0)
+        elif c == "/" and re.search(r"(^|[(,=:\[!&|?{};+\-*%<>~^]|\breturn)\s*$", "".join(fuera[-40:])):
+            i += 1
+            clase = False
+            while i < n and js[i] != "\n" and (clase or js[i] != "/"):
+                if js[i] == "\\":
+                    i += 1
+                elif js[i] in "[]":
+                    clase = js[i] == "["
+                i += 1
+            i += 1
+            fuera.append(" 0 ")
+        else:
+            if pilas and c in "{}":
+                pilas[-1] += 1 if c == "{" else -1
+            fuera.append(c)
+            i += 1
+    return "".join(fuera)
+
+
+PROHIBIDO_CODIGO = (
+    (r"\bfetch\b\s*(\(|\.)", "fetch (pedir cosas a internet)"),
+    (r"\bXMLHttpRequest\b", "XMLHttpRequest (pedir cosas a internet)"),
+    (r"\b(WebSocket|EventSource|RTCPeerConnection|sendBeacon)\b", "conexiones de red"),
+    (r"(?<![.\w$])import\b\s*[\w{*(\"'`.]", "import (traer código de fuera)"),
+    (r"\bimportScripts\b|\b(Shared)?Worker\s*\(", "cargar otros programas"),
+    (r"\b(window|self|globalThis|top|parent|frames)\s*\.\s*open\b|(?<![.\w$])open\s*\(",
+     "abrir otras páginas"),
+    # La CSP no frena irse a otra página: un dibujo no necesita nada de esto.
+    (r"(?:(?<![.\w$])|\b(?:window|self|globalThis|top|parent|document)\s*\.\s*)(location|history|navigator)\b",
+     "location, history o navigator (salir de la página o mirar el equipo)"),
+    # Lo mismo por otro camino: this.location =, w.location.assign(…), top['location'].
+    (r"\blocation\s*(\.\s*\w+\s*)?=(?!=)|\blocation\s*\.\s*(assign|replace)\s*\("
+     r"|\b(top|parent|frames)\s*(\?\.)?\s*\[|\bsetAttribute\s*\(", "irse a otra página"),
+    (r"\bdocument\s*(\.\s*write(ln)?\b|\[)", "document.write"),
+    (r"\.\s*click\s*\(|\bdispatchEvent\b", "pulsar cosas desde las escenas"),
+    (r"\b(window|self|globalThis)\s*\[", "window[…], self[…] o globalThis[…]"),
+    (r"\b(innerHTML|outerHTML|insertAdjacentHTML|httpEquiv)\b", "meter HTML en la página"),
+)
+# Un texto solo carga algo si el código lo pone donde se carga: lo demás (un
+# subtítulo con HTML, CSS o una dirección) entra como texto.
+CARGAN = ("src", "href", "xlink:href", "srcset", "action", "poster")
+DE_FUERA = re.compile(r"\s*(https?:|ftp:|//)", re.I)
+URL_DE_FUERA = re.compile(r"url\(\s*\\?[\"']?\s*(https?:|//)", re.I)
+TEXTO = r"""["'`](\d+)["'`]"""
+
+
+def cargas(codigo: str, textos: list):
+    """(posición, qué) de cada texto de fuera puesto donde se cargaría."""
+    nombres = "|".join(n for n in CARGAN if ":" not in n)
+    for m in re.finditer(rf"(?:\.\s*|[{{,]\s*)({nombres})\s*(?:=(?!=)|:)\s*{TEXTO}", codigo):
+        if DE_FUERA.match(textos[int(m.group(2))]):
+            yield m.start(), "una dirección de internet en src o href"
+    for m in re.finditer(rf"\[\s*{TEXTO}\s*\]\s*=(?!=)\s*{TEXTO}|\bsetAttribute(?:NS)?\s*\([^()]*?{TEXTO}\s*,\s*{TEXTO}",
+                         codigo):
+        nombre, valor = (textos[int(g)] for g in m.groups() if g is not None)
+        if nombre.lower() in CARGAN and DE_FUERA.match(valor):
+            yield m.start(), "una dirección de internet en src o href"
+        if nombre.lower() == "style" and URL_DE_FUERA.search(valor):
+            yield m.start(), "url() con una dirección de internet"
+    for m in re.finditer(rf"\b(?:style|cssText|fill|filter|background\w*)\s*(?:=(?!=)|:|,)\s*{TEXTO}", codigo):
+        if URL_DE_FUERA.search(textos[int(m.group(1))]):
+            yield m.start(), "url() con una dirección de internet"
+
+
+def rechazos(js: str) -> list[str]:
+    textos: list = []
+    codigo = solo_codigo(js, textos)
+    hallados = [(m.start(), que) for patron, que in PROHIBIDO_CODIGO if (m := re.search(patron, codigo))]
+    hallados += cargas(codigo, textos)
+    return list(dict.fromkeys(f"línea {codigo.count(chr(10), 0, i) + 1}: {que}" for i, que in hallados))
+
+
+def proteger(js: str) -> str:
+    """Para meterlo dentro de <script> sin que un texto lo cierre."""
+    js = re.sub(r"</(script)", r"<\\/\1", js, flags=re.I)
+    return js.replace("<!--", "<\\!--")
+
+
+def destino_valido(salida: str) -> Path:
+    ruta = Path(os.path.expanduser(salida)).resolve()
+    estudio = ESTUDIO.resolve()
+    if estudio not in ruta.parents:
+        raise Fallo(f"Los vídeos solo se guardan dentro de {ESTUDIO} (esto iría a {ruta}).")
+    nombre = unicodedata.normalize("NFC", ruta.name)
+    if not (nombre.startswith(PREFIJO) and nombre.lower().endswith(".html")
+            and nombre[len(PREFIJO):-5].strip()):
+        raise Fallo(f"El nombre tiene que ser «{PREFIJO}<Tema>.html» (se pidió «{ruta.name}»).")
+    if any(p.lower() == ".copias" for p in ruta.relative_to(estudio).parts):
+        raise Fallo("En .copias/ no se guardan vídeos.")
+    if ruta.exists() and not ruta.is_file():
+        raise Fallo(f"«{ruta}» no es un archivo.")
+    return ruta
+
+
+def guardar_copia(ruta: Path) -> Path:
+    """Como la protección de apuntes: ~/Estudio/.copias/AAAA-MM-DD/… con la hora."""
+    estudio = ESTUDIO.resolve()
+    ahora = datetime.datetime.now()
+    relativa = ruta.relative_to(estudio)
+    carpeta = estudio / ".copias" / ahora.strftime("%Y-%m-%d") / relativa.parent
+    carpeta.mkdir(parents=True, exist_ok=True)
+    destino = carpeta / f"{ruta.stem} ({ahora:%H.%M.%S}){ruta.suffix}"
+    i = 2
+    while destino.exists():
+        destino = carpeta / f"{ruta.stem} ({ahora:%H.%M.%S}) {i}{ruta.suffix}"
+        i += 1
+    shutil.copy2(ruta, destino)
+    return destino.relative_to(estudio)
+
+
+def montar(escenas: str, salida: str, rehacer: bool) -> int:
+    try:
+        js = Path(os.path.expanduser(escenas)).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        raise Fallo(f"No puedo leer las escenas «{escenas}»: {e}")
+    ruta = destino_valido(salida)
+    if ruta.exists() and not rehacer:
+        raise Fallo(f"«{ruta.name}» ya existe. Elige otro nombre o añade --rehacer (guarda copia del anterior).")
+    mal = rechazos(js)
+    if mal:
+        raise Fallo("Las escenas no pueden usar internet ni nada de fuera: el vídeo tiene que "
+                    "verse sin conexión. Las direcciones, como texto en «fuentes».\n  " + "\n  ".join(mal))
+    if not re.search(r"\bvideo\s*\(", solo_codigo(js)):
+        raise Fallo("Las escenas tienen que llamar a video({...}).")
+    node = shutil.which("node")
+    if node:
+        r = subprocess.run([node, "--check", "-"], input=js, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=30, check=False)
+        if r.returncode != 0:
+            raise Fallo("Las escenas tienen un error de sintaxis:\n" + r.stderr.strip()[:800])
+
+    m = motor()
+    plantilla = (m / "plantilla.html").read_text(encoding="utf-8-sig")
+    antes_escenas = plantilla.split("/*ts:escenas*/")[0]
+    partes = {
+        "<!--ts:titulo-->": html.escape(unicodedata.normalize("NFC", ruta.stem)[len(PREFIJO):]),
+        "/*ts:estilo*/": (m / "motor.css").read_text(encoding="utf-8-sig").rstrip(),
+        "/*ts:motor*/": proteger((m / "motor.js").read_text(encoding="utf-8-sig").rstrip()),
+        "/*ts:escenas*/": proteger(js.rstrip()),
+    }
+    # Línea del HTML donde empiezan las escenas, para decir dónde falla algo.
+    linea = antes_escenas.count("\n") + 1
+    for clave in ("/*ts:estilo*/", "/*ts:motor*/"):
+        linea += partes[clave].count("\n")
+    partes["<!--ts:linea-->"] = str(linea)
+    pagina = re.sub("|".join(map(re.escape, partes)), lambda x: partes[x.group(0)], plantilla)
+
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    copia = guardar_copia(ruta) if ruta.exists() else None
+    fd, temporal = tempfile.mkstemp(dir=ruta.parent, prefix=".video-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(pagina)
+        os.chmod(temporal, 0o644)
+        os.replace(temporal, ruta)
+    finally:
+        if os.path.exists(temporal):
+            os.unlink(temporal)
+    if copia:
+        print(f"El vídeo anterior está en Estudio/{copia.as_posix()}")
+    print(f"Vídeo montado: {ruta}")
+    return 0
+
+
+# ── Revisar ─────────────────────────────────────────────────────────────
+
+class _CabeceraVideo(HTMLParser):
+    """Comprueba que <head> lleva, antes de cualquier <script>, la marca de
+    ts-video y su CSP intacta (un comentario o texto no engaña al parser)."""
+    def __init__(self) -> None:
+        super().__init__()
+        self.en_head = False
+        self.parado = False
+        self.marca = False
+        self.csp = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self.parado:
+            return
+        t = tag.lower()
+        if t == "head":
+            self.en_head = True
+        elif t in ("script", "body"):
+            self.parado = True
+        elif self.en_head and t == "meta":
+            mapa = {k.lower(): (v or "").strip() for k, v in attrs}
+            if mapa.get("name", "").lower() == "generator" and mapa.get("content") == "ts-video":
+                self.marca = True
+            if mapa.get("http-equiv", "").lower() == "content-security-policy" and mapa.get("content") == CSP:
+                self.csp = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "head":
+            self.parado = True
+
+
+def es_video_montado(pagina: str) -> bool:
+    p = _CabeceraVideo()
+    p.feed(pagina[:8192])
+    return p.marca and p.csp
+
+
+def navegador() -> str | None:
+    pedido = os.environ.get("TS_NAVEGADOR")
+    if pedido is not None:
+        if not any(c in pedido for c in "/\\:") and pedido.lower() in NAVEGADORES_OK:
+            return shutil.which(pedido)
+        return None
+    for nombre in NAVEGADORES:
+        encontrado = shutil.which(nombre)
+        if encontrado:
+            return encontrado
+    if os.name == "nt":
+        for base in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            for resto in EN_WINDOWS:
+                ruta = Path(os.environ.get(base) or "C:/no") / resto
+                if ruta.is_file():
+                    return str(ruta)
+    return None
+
+
+def capturar(programa: str, video: Path, ancla: str, png: Path | None, plazo: float) -> dict:
+    """Abre un instante del vídeo sin ventana y devuelve lo que el motor mide."""
+    espera = min(LIMITE_CAPTURA, plazo - time.monotonic())
+    if espera <= 1:
+        raise Fallo("no ha dado tiempo")
+    with tempfile.TemporaryDirectory(prefix="ts-video-", ignore_cleanup_errors=True) as tmp:
+        orden = [programa, "--headless=new", "--disable-gpu", "--no-first-run",
+                 "--no-default-browser-check", "--disable-extensions", "--disable-sync",
+                 "--disable-background-networking", "--mute-audio", "--hide-scrollbars",
+                 "--host-resolver-rules=MAP * ~NOTFOUND", "--force-device-scale-factor=1",
+                 # Sin la cartera del escritorio: si no, KDE pide su contraseña.
+                 "--password-store=basic", "--use-mock-keychain",
+                 f"--user-data-dir={Path(tmp) / 'perfil'}", f"--window-size={VENTANA}",
+                 "--virtual-time-budget=2000", "--dump-dom"]
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            orden.append("--no-sandbox")
+        foto = Path(tmp) / "captura.png"
+        if png:
+            orden.append(f"--screenshot={foto}")
+        orden.append(f"{video.as_uri()}#{ancla}")
+        try:
+            r = subprocess.run(orden, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=espera, stdin=subprocess.DEVNULL, check=False)
+        except subprocess.TimeoutExpired:
+            raise Fallo("el navegador ha tardado demasiado")
+        m = re.search(r'<pre id="ts-informe"[^>]*>(.*?)</pre>', r.stdout, re.S)
+        if not m and png and foto.is_file() and "&foto" not in ancla:
+            # La pregunta y el resumen no se miden: basta con verlos.
+            shutil.move(foto, png)
+            return {"errores": [], "fuera": [], "pisados": [], "avisos": [], "palabras": 0}
+        if not m:
+            raise Fallo("el navegador no ha devuelto nada: " + (r.stderr.strip()[-300:] or f"salida {r.returncode}"))
+        if png:
+            if not foto.is_file():
+                raise Fallo("no se ha podido hacer la captura")
+            shutil.move(foto, png)
+        return json.loads(html.unescape(m.group(1)))
+
+
+def insistir(programa: str, video: Path, ancla: str, png: Path | None, plazo: float) -> dict:
+    """capturar() con un reintento: en un ordenador lento, el navegador tarda en
+    arrancar la primera vez."""
+    try:
+        return capturar(programa, video, ancla, png, plazo)
+    except Fallo:
+        if plazo - time.monotonic() <= 1:
+            raise
+        return capturar(programa, video, ancla, png, plazo)
+
+
+def instantes(pedidos: str, capitulos: list) -> list:
+    """«2:7.5,2:pregunta,resumen» → (capítulo, momento, segundo, ancla)."""
+    tareas = []
+    for trozo in filter(None, (x.strip() for x in pedidos.split(","))):
+        if trozo == "resumen":
+            tareas.append((len(capitulos), "resumen", 0.0, "resumen"))
+            continue
+        m = re.fullmatch(r"(\d+):(pregunta|\d+(?:\.\d+)?)", trozo)
+        if not m or not 1 <= int(m.group(1)) <= len(capitulos):
+            raise Fallo(f"No entiendo «{trozo}»: es capítulo:segundo (2:7.5), 2:pregunta o resumen "
+                        f"(el vídeo tiene {len(capitulos)} capítulos).")
+        i = int(m.group(1))
+        d = float(capitulos[i - 1]["duracion"])
+        if m.group(2) == "pregunta":
+            tareas.append((i, "pregunta", d, f"cap={i}&pregunta"))
+        else:
+            t = min(float(m.group(2)), max(0, d - 0.05))
+            tareas.append((i, f"{t:g}s", t, f"cap={i}&t={t:.2f}&foto"))
+    if not tareas or len(tareas) > 30:
+        raise Fallo("Pide entre 1 y 30 instantes.")
+    return tareas
+
+
+def revisar(video: str, tema: str, en: str | None = None) -> int:
+    ruta = Path(os.path.expanduser(video)).resolve()
+    try:
+        pagina = ruta.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise Fallo(f"No puedo leer «{video}»: {e}")
+    if not es_video_montado(pagina):
+        raise Fallo("Eso no es un vídeo montado con «ts-video montar».")
+    programa = navegador()
+    if not programa:
+        print("Aviso: no hay Chromium, Chrome, Edge ni Brave, así que no puedo hacer capturas.")
+        print("Comprobado: el vídeo está montado, lleva la protección contra conexiones y las")
+        print("escenas no usan internet. Falta mirar cómo se ve: ábrelo y repásalo.")
+        return 0
+
+    plazo = time.monotonic() + LIMITE_TOTAL
+    extra = f"&tema={tema}"
+    base = insistir(programa, ruta, "foto" + extra, None, plazo)
+    capitulos = base.get("capitulos") or []
+    if not capitulos:
+        print("El vídeo no se puede ver:")
+        for e in base.get("errores") or ["no tiene capítulos"]:
+            print(f"  ✗ {e}")
+        return 1
+
+    elegidos = instantes(en, capitulos) if en else []
+    nombre = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", ruta.stem).strip(". ") or "video"
+    # Dos asignaturas pueden tener un vídeo con el mismo nombre.
+    carpeta = TS / "cache/videos" / f"{nombre} - {hashlib.sha256(str(ruta).encode()).hexdigest()[:6]}"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    sufijo = "-oscuro" if tema == "oscuro" else ""
+    if not en:
+        for vieja in carpeta.glob("cap*.png"):
+            if re.fullmatch(rf"cap\d+-(inicio|medio|final){re.escape(sufijo)}\.png", vieja.name):
+                vieja.unlink()
+    tareas = []
+    if en:
+        tareas = [(i, momento, t, carpeta / f"cap{i}-{momento}{sufijo}.png", ancla)
+                  for i, momento, t, ancla in elegidos]
+    else:
+        for i, c in enumerate(capitulos, 1):
+            d = float(c["duracion"])
+            for momento, t in (("inicio", min(1, d)), ("medio", d / 2), ("final", max(0, d - 0.05))):
+                tareas.append((i, momento, t, carpeta / f"cap{i}-{momento}{sufijo}.png",
+                               f"cap={i}&t={t:.2f}&foto"))
+
+    def una(tarea):
+        *_, png, ancla = tarea
+        try:
+            return tarea, insistir(programa, ruta, ancla + extra, png, plazo), None
+        except Fallo as e:
+            return tarea, None, str(e)
+
+    with ThreadPoolExecutor(EN_PARALELO) as grupo:
+        hechas = list(grupo.map(una, tareas))
+
+    errores, avisos = list(base.get("errores") or []), []
+    hay_capturas = []
+    for (i, momento, t, png, _), informe, fallo in hechas:
+        donde = f"capítulo {i}, {momento} (t={t:.1f})"
+        if fallo:
+            avisos.append(f"{donde}: sin captura ({fallo})")
+            continue
+        hay_capturas.append(png)
+        errores += [e for e in informe["errores"] if e not in errores]
+        for texto in informe["fuera"]:
+            avisos.append(f"{donde}: se sale del escenario «{texto}»")
+        for a, b in informe["pisados"]:
+            avisos.append(f"{donde}: se pisan «{a}» y «{b}»")
+        for texto in informe.get("pequenos", ()):
+            avisos.append(f"{donde}: letra demasiado pequeña «{texto}»")
+        for aviso in informe["avisos"]:
+            avisos.append(f"{donde}: {aviso}")
+        if informe["palabras"] > 45:
+            avisos.append(f"{donde}: {informe['palabras']} palabras en pantalla (máximo 45)")
+    for i, c in enumerate(capitulos, 1):
+        largos = sum(1 for n in c.get("subtitulos", []) if n > 140)
+        if largos:
+            avisos.append(f"capítulo {i}: {largos} subtítulos de más de 140 letras")
+
+    print(f"Capturas ({len(hay_capturas)}) en {carpeta}")
+    for png in hay_capturas:
+        print(f"  {png}")
+    if errores:
+        print("Errores:")
+        for e in errores:
+            print(f"  ✗ {e}")
+    if avisos:
+        print("Avisos:")
+        for a in dict.fromkeys(avisos):
+            print(f"  ⚠ {a}")
+    if not errores and not avisos:
+        print("Sin errores ni textos pisados o cortados.")
+    return 1 if errores else 0
+
+
+def main() -> int:
+    for salida in (sys.stdout, sys.stderr):
+        salida.reconfigure(encoding="utf-8", errors="replace")
+    p = argparse.ArgumentParser(prog="ts-video", description="Vídeos explicativos del Estudio.")
+    sub = p.add_subparsers(dest="orden", required=True)
+    m = sub.add_parser("montar", help="junta las escenas y el motor en un HTML")
+    m.add_argument("escenas")
+    m.add_argument("salida")
+    m.add_argument("--rehacer", action="store_true", help="sustituye el vídeo (guarda copia)")
+    r = sub.add_parser("revisar", help="capturas y comprobaciones")
+    r.add_argument("video")
+    r.add_argument("--en", metavar="2:7.5,3:pregunta,resumen",
+                   help="solo esos instantes (capítulo:segundo)")
+    r.add_argument("--tema", choices=("claro", "oscuro"), default="claro")
+    a = p.parse_args()
+    try:
+        if a.orden == "montar":
+            return montar(a.escenas, a.salida, a.rehacer)
+        return revisar(a.video, a.tema, a.en)
+    except Fallo as e:
+        print(f"ts-video: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"ts-video: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

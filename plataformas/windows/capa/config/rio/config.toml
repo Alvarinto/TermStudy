@@ -1,0 +1,131 @@
+# ── TermStudy · Rio ────────────────────────────────────────────────────
+# Solo la usa la ventana del Estudio (ts-ventana la abre con
+# RIO_CONFIG_HOME apuntando aquí): la config de Rio del usuario no se lee
+# ni se toca. Se recarga sola al cambiar.
+
+# Paleta: ts-tema copia el tema elegido con 🎨 en themes/estudio-claro.toml y
+# estudio-oscuro.toml. En Windows (esta es la config de la capa de Windows)
+# Rio 0.5.2 no sabe el modo al arrancar ni al releer: `theme` es el del modo de
+# ahora (estudio-actual.toml, lo escriben ts-tema y ts-ventana) y el adaptativo
+# solo actúa si se cambia el modo con la ventana abierta.
+theme = "estudio-actual"
+confirm-before-quit = false
+copy-on-select = true
+hide-mouse-cursor-when-typing = true
+padding = [14, 18]
+
+[adaptive-theme]
+light = "estudio-claro"
+dark = "estudio-oscuro"
+
+[fonts]
+size = 17
+family = "BlexMono Nerd Font"
+# Emojis sin color (Noto Emoji, la instala el instalador), mientras Rio pinte
+# los de color pequeños y desplazados hacia arriba en Windows (issue #5; lo
+# arregla la PR 1564 de Rio). Así se dibujan como letras: alineados y del
+# color del texto. Solo los emojis anchos que tiene la fuente (generado con
+# tools/rangos-emoji.py); el final de cada rango no se incluye.
+symbol-map = [
+    { start = "231A", end = "231C", font-family = "Noto Emoji" },
+    { start = "23E9", end = "23ED", font-family = "Noto Emoji" },
+    { start = "23F0", end = "23F1", font-family = "Noto Emoji" },
+    { start = "23F3", end = "23F4", font-family = "Noto Emoji" },
+    { start = "2614", end = "2616", font-family = "Noto Emoji" },
+    { start = "2648", end = "2654", font-family = "Noto Emoji" },
+    { start = "267F", end = "2680", font-family = "Noto Emoji" },
+    { start = "2693", end = "2694", font-family = "Noto Emoji" },
+    { start = "26A1", end = "26A2", font-family = "Noto Emoji" },
+    { start = "26AA", end = "26AC", font-family = "Noto Emoji" },
+    { start = "26BD", end = "26BF", font-family = "Noto Emoji" },
+    { start = "26C4", end = "26C6", font-family = "Noto Emoji" },
+    { start = "26CE", end = "26CF", font-family = "Noto Emoji" },
+    { start = "26D4", end = "26D5", font-family = "Noto Emoji" },
+    { start = "26EA", end = "26EB", font-family = "Noto Emoji" },
+    { start = "26F2", end = "26F4", font-family = "Noto Emoji" },
+    { start = "26F5", end = "26F6", font-family = "Noto Emoji" },
+    { start = "26FA", end = "26FB", font-family = "Noto Emoji" },
+    { start = "26FD", end = "26FE", font-family = "Noto Emoji" },
+    { start = "2705", end = "2706", font-family = "Noto Emoji" },
+    { start = "270A", end = "270C", font-family = "Noto Emoji" },
+    { start = "2728", end = "2729", font-family = "Noto Emoji" },
+    { start = "274C", end = "274D", font-family = "Noto Emoji" },
+    { start = "274E", end = "274F", font-family = "Noto Emoji" },
+    { start = "2753", end = "2756", font-family = "Noto Emoji" },
+    { start = "2757", end = "2758", font-family = "Noto Emoji" },
+    { start = "2795", end = "2798", font-family = "Noto Emoji" },
+    { start = "27B0", end = "27B1", font-family = "Noto Emoji" },
+    { start = "27BF", end = "27C0", font-family = "Noto Emoji" },
+    { start = "2B1B", end = "2B1D", font-family = "Noto Emoji" },
+    { start = "2B50", end = "2B51", font-family = "Noto Emoji" },
+    { start = "2B55", end = "2B56", font-family = "Noto Emoji" },
+    { start = "3297", end = "3298", font-family = "Noto Emoji" },
+    { start = "3299", end = "329A", font-family = "Noto Emoji" },
+    { start = "1F004", end = "1F005", font-family = "Noto Emoji" },
+    { start = "1F0CF", end = "1F0D0", font-family = "Noto Emoji" },
+    { start = "1F18E", end = "1F18F", font-family = "Noto Emoji" },
+    { start = "1F191", end = "1F19B", font-family = "Noto Emoji" },
+    { start = "1F201", end = "1F203", font-family = "Noto Emoji" },
+    { start = "1F21A", end = "1F21B", font-family = "Noto Emoji" },
+    { start = "1F22F", end = "1F230", font-family = "Noto Emoji" },
+    { start = "1F232", end = "1F23B", font-family = "Noto Emoji" },
+    { start = "1F250", end = "1F252", font-family = "Noto Emoji" },
+    { start = "1F300", end = "1F321", font-family = "Noto Emoji" },
+    { start = "1F32D", end = "1F336", font-family = "Noto Emoji" },
+    { start = "1F337", end = "1F37D", font-family = "Noto Emoji" },
+    { start = "1F37E", end = "1F394", font-family = "Noto Emoji" },
+    { start = "1F3A0", end = "1F3CB", font-family = "Noto Emoji" },
+    { start = "1F3CF", end = "1F3D4", font-family = "Noto Emoji" },
+    { start = "1F3E0", end = "1F3F1", font-family = "Noto Emoji" },
+    { start = "1F3F4", end = "1F3F5", font-family = "Noto Emoji" },
+    { start = "1F3F8", end = "1F3FB", font-family = "Noto Emoji" },
+    { start = "1F400", end = "1F43F", font-family = "Noto Emoji" },
+    { start = "1F440", end = "1F441", font-family = "Noto Emoji" },
+    { start = "1F442", end = "1F4FD", font-family = "Noto Emoji" },
+    { start = "1F4FF", end = "1F53E", font-family = "Noto Emoji" },
+    { start = "1F54B", end = "1F54F", font-family = "Noto Emoji" },
+    { start = "1F550", end = "1F568", font-family = "Noto Emoji" },
+    { start = "1F57A", end = "1F57B", font-family = "Noto Emoji" },
+    { start = "1F595", end = "1F597", font-family = "Noto Emoji" },
+    { start = "1F5A4", end = "1F5A5", font-family = "Noto Emoji" },
+    { start = "1F5FB", end = "1F650", font-family = "Noto Emoji" },
+    { start = "1F680", end = "1F6C6", font-family = "Noto Emoji" },
+    { start = "1F6CC", end = "1F6CD", font-family = "Noto Emoji" },
+    { start = "1F6D0", end = "1F6D3", font-family = "Noto Emoji" },
+    { start = "1F6D5", end = "1F6E0", font-family = "Noto Emoji" },
+    { start = "1F6EB", end = "1F6ED", font-family = "Noto Emoji" },
+    { start = "1F6F4", end = "1F6FD", font-family = "Noto Emoji" },
+    { start = "1F7E0", end = "1F7F1", font-family = "Noto Emoji" },
+    { start = "1F90C", end = "1F93B", font-family = "Noto Emoji" },
+    { start = "1F93C", end = "1F946", font-family = "Noto Emoji" },
+    { start = "1F947", end = "1FA00", font-family = "Noto Emoji" },
+    { start = "1FA70", end = "1FAF9", font-family = "Noto Emoji" },
+]
+
+[window]
+mode = "Maximized"
+# Opaca: en Windows Rio aplica la opacidad mucho más fuerte que en Linux y se
+# veía el escritorio detrás del texto.
+opacity = 1.0
+
+[title]
+content = "@ESTUDIO_PRODUCTO@"
+placeholder = "@ESTUDIO_EMOJI@"
+
+[cursor]
+shape = "beam"
+blinking = true
+
+# Sin pestañas propias de Rio: las pestañas son las de Zellij.
+[navigation]
+mode = "Plain"
+
+# Shift+Enter: nueva línea en lo que escribes a Claude sin enviarlo. Sin el
+# protocolo de teclado de kitty (desactivado en Zellij: con él Esc llegaba
+# como «[27u»), Shift+Enter sale como un Enter normal; así se manda ESC + CR,
+# que Claude entiende como Alt+Enter (lo mismo que hace Windows Terminal).
+# En Zellij no hay nada en Alt+Enter: llega tal cual.
+[bindings]
+keys = [
+    { key = "enter", with = "shift", esc = "\u001b\r" },
+]

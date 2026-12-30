@@ -1,0 +1,155 @@
+/* Colores por papel. Pensados para distinguirse con daltonismo y con
+   buen contraste en claro y en oscuro. */
+:root {
+  --fondo: #fbf8f1; --superficie: #ffffff; --texto: #1d2733; --apagado: #5d6775;
+  --principal: #0f62a8; --segundo: #b04e00; --tercero: #00735a; --acento: #92358f;
+  --ok: #0a7350; --mal: #b83222; --sobre: #ffffff;
+  --borde: #e2dccd; --pagina: #efeadd; --sombra: 0 10px 30px rgba(40, 32, 10, .13);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema="claro"]) {
+    --fondo: #171e28; --superficie: #212a37; --texto: #eef2f7; --apagado: #a3aebd;
+    --principal: #73bbff; --segundo: #ffab5e; --tercero: #52d3aa; --acento: #dda4f2;
+    --ok: #67d993; --mal: #ff857a; --sobre: #101620;
+    --borde: #313c4d; --pagina: #0e131a; --sombra: 0 10px 30px rgba(0, 0, 0, .45);
+    color-scheme: dark;
+  }
+}
+:root[data-tema="oscuro"] {
+  --fondo: #171e28; --superficie: #212a37; --texto: #eef2f7; --apagado: #a3aebd;
+  --principal: #73bbff; --segundo: #ffab5e; --tercero: #52d3aa; --acento: #dda4f2;
+  --ok: #67d993; --mal: #ff857a; --sobre: #101620;
+  --borde: #313c4d; --pagina: #0e131a; --sombra: 0 10px 30px rgba(0, 0, 0, .45);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--pagina); color: var(--texto);
+  font-family: system-ui, "Segoe UI", "Noto Sans", Cantarell, Ubuntu, Arial, sans-serif;
+}
+#reproductor {
+  height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px;
+}
+#cabecera { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.rotulos { min-width: 0; }
+#asignatura { font-size: 14px; font-weight: 600; color: var(--principal); text-transform: uppercase; letter-spacing: .06em; }
+h1 { margin: 0; font-size: clamp(18px, 2.6vmin, 28px); line-height: 1.2; }
+#donde { color: var(--apagado); font-size: 15px; white-space: nowrap; }
+
+#escena { min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
+#marco {
+  position: relative; width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9;
+  background: var(--fondo); border: 1px solid var(--borde); border-radius: 14px;
+  overflow: hidden; box-shadow: var(--sombra);
+}
+#lienzo { display: block; width: 100%; height: 100%; font-family: inherit; cursor: pointer; }
+#lienzo text { font-variant-numeric: lining-nums; }
+
+#subtitulo {
+  margin: 0 auto; max-width: 62em; width: 100%; min-height: 3em;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-size: clamp(18px, 3.2vmin, 32px); line-height: 1.38; font-weight: 500; text-wrap: balance;
+}
+#subtitulo > span { display: block; }
+
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--acento); outline-offset: 2px; }
+#mandos { display: flex; align-items: center; gap: 10px; }
+#play {
+  flex: none; width: 56px; height: 56px; border-radius: 50%; border: 0;
+  background: var(--principal); color: var(--sobre); font-size: 22px;
+}
+#barra { flex: 1; display: flex; gap: 4px; min-width: 0; }
+.tramo { min-width: 14px; border: 0; background: none; padding: 14px 0; position: relative; }
+.tramo i { display: block; height: 10px; border-radius: 5px; background: var(--borde); overflow: hidden; }
+.tramo b { display: block; height: 100%; width: 0; background: var(--principal); }
+.tramo:hover i { filter: brightness(.9); }
+.tramo[aria-current="step"] i { height: 14px; margin: -2px 0; box-shadow: 0 0 0 1px var(--principal); }
+#reloj { font-variant-numeric: tabular-nums; color: var(--apagado); font-size: 15px; min-width: 6.5em; text-align: right; }
+.mando {
+  flex: none; min-width: 44px; height: 40px; padding: 0 10px; border-radius: 10px;
+  border: 1px solid var(--borde); background: var(--superficie);
+}
+.mando[aria-pressed="true"] { background: var(--principal); color: var(--sobre); border-color: var(--principal); }
+
+#gran-play {
+  position: absolute; inset: 0; margin: auto; width: 110px; height: 110px; border-radius: 50%; border: 0;
+  background: var(--principal); color: var(--sobre); font-size: 44px; padding-left: 8px; box-shadow: var(--sombra);
+}
+#averia {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 14px; padding: 24px; text-align: center; background: var(--fondo);
+  font-size: clamp(16px, 2.8vmin, 24px);
+}
+.boton {
+  padding: .6em 1.3em; border-radius: 12px; border: 2px solid var(--principal);
+  background: var(--superficie); color: var(--texto); font-weight: 600;
+}
+.boton.principal { background: var(--principal); color: var(--sobre); }
+
+#final { position: absolute; inset: 0; display: flex; }
+/* Sin pregunta, los botones van arriba a la derecha, junto al título: abajo
+   taparían el dibujo. */
+#final.sencillo { pointer-events: none; align-items: flex-start; justify-content: flex-end; padding: 1.4% 1.6%; }
+#final.sencillo .acciones { pointer-events: auto; margin: 0; font-size: clamp(14px, 2.2vmin, 20px); filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .2)); }
+/* La tarjeta usa toda la ventana salvo los mandos (en una pantalla
+   estrecha, la escena es demasiado pequeña para ella). */
+#final.cartel {
+  position: fixed; inset: 0 0 80px 0; z-index: 2; overflow: auto; padding: 16px; background: color-mix(in srgb, var(--fondo) 88%, transparent);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.tarjeta {
+  margin: auto; width: min(100%, 46em); background: var(--superficie); border: 1px solid var(--borde);
+  border-radius: 18px; box-shadow: var(--sombra); padding: 1.2em 1.5em;
+  font-size: clamp(14px, 2.3vmin, 22px); line-height: 1.4;
+}
+.tarjeta .antetitulo { margin: 0; color: var(--principal); font-weight: 700; font-size: .82em; text-transform: uppercase; letter-spacing: .06em; }
+.tarjeta h2 { margin: .2em 0 .7em; font-size: 1.25em; line-height: 1.3; }
+.opciones { display: grid; gap: .45em; }
+.opcion {
+  display: flex; gap: .7em; align-items: center; text-align: left; padding: .55em .9em;
+  border-radius: 12px; border: 2px solid var(--borde); background: var(--fondo);
+}
+.opcion:not([disabled]):hover { border-color: var(--principal); }
+.opcion[disabled] { cursor: default; color: var(--texto); }
+.opcion .letra { flex: none; width: 1.7em; height: 1.7em; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--borde); }
+.opcion.bien { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--superficie)); }
+.opcion.bien .letra { background: var(--ok); color: var(--sobre); }
+.opcion.fallo { border-color: var(--mal); background: color-mix(in srgb, var(--mal) 12%, var(--superficie)); }
+.opcion.fallo .letra { background: var(--mal); color: var(--sobre); }
+.correccion { margin: .8em 0 0; }
+.correccion strong { display: block; }
+.correccion.bien strong { color: var(--ok); }
+.correccion.fallo strong { color: var(--mal); }
+.acciones { display: flex; flex-wrap: wrap; gap: .6em; justify-content: center; margin-top: 1em; }
+.marcador { font-size: 1.7em; font-weight: 800; margin: .1em 0 .5em; }
+.fuentes { margin: .3em 0 0; padding-left: 1.2em; overflow-wrap: anywhere; font-size: .9em; }
+
+@media (max-height: 520px) {
+  /* Sin cabecera, sus tres filas: si no, la escena se queda sin alto. */
+  #reproductor { gap: 4px; padding: 6px 10px; grid-template-rows: minmax(0, 1fr) auto auto; }
+  #cabecera { display: none; }
+  #play { width: 44px; height: 44px; font-size: 18px; }
+  #final.cartel { bottom: 56px; }
+}
+@media (max-width: 640px) {
+  #reloj, #pantalla { display: none; }
+  #mandos { gap: 6px; }
+}
+:fullscreen #cabecera { display: none; }
+:fullscreen #reproductor { grid-template-rows: minmax(0, 1fr) auto auto; }
+
+/* Capturas: solo la escena y sus subtítulos, a tamaño fijo. */
+.foto #reproductor { display: block; padding: 0; height: auto; }
+.foto #cabecera, .foto #mandos { display: none; }
+.foto #escena { display: block; container-type: normal; width: 1280px; height: 720px; }
+.foto #marco { width: 1280px; height: 720px; border: 0; border-radius: 0; box-shadow: none; }
+.foto #subtitulo { width: 1280px; max-width: none; height: 120px; min-height: 0; padding: 0 60px; font-size: 30px; border-top: 1px solid var(--borde); }
+.foto .tarjeta { font-size: 22px; }
+.foto #final.cartel { inset: 0 0 120px 0; }
+.foto body { background: var(--pagina); }

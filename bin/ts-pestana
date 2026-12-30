@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Indicador de estado en el nombre de la pestaña de Zellij donde corre Claude.
+
+  ts-pestana trabajando   → «🧬 Genética ⏳»
+  ts-pestana listo        → «🧬 Genética ✅» (si no la está mirando)
+  ts-pestana visto        → quita el ✅ si la pestaña está activa
+
+Lo llama el mod del Gestor. Imprime el nombre resultante.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+MARCAS = re.compile(r"\s*[⏳✅]$")
+
+
+def zellij(*args: str) -> str:
+    return subprocess.run(["zellij", "action", *args], capture_output=True,
+                          text=True, timeout=5).stdout
+
+
+def main() -> int:
+    estado = sys.argv[1] if len(sys.argv) > 1 else ""
+    panel = os.environ.get("ZELLIJ_PANE_ID")
+    if not panel or estado not in ("trabajando", "listo", "visto"):
+        return 0
+    try:
+        paneles = json.loads(zellij("list-panes", "--json") or "[]")
+        mio = next(p for p in paneles if not p.get("is_plugin") and str(p.get("id")) == panel)
+        pestanas = json.loads(zellij("list-tabs", "--json") or "[]")
+        pestana = next(t for t in pestanas if t.get("tab_id") == mio.get("tab_id"))
+    except (StopIteration, ValueError, subprocess.SubprocessError, OSError):
+        return 0
+
+    actual = pestana["name"]
+    base = MARCAS.sub("", actual)
+    activa = bool(pestana.get("active"))
+    if estado == "trabajando":
+        nuevo = f"{base} ⏳"
+    elif estado == "listo":
+        nuevo = base if activa else f"{base} ✅"
+    else:
+        nuevo = base if activa else actual
+
+    if nuevo != actual:
+        zellij("rename-tab-by-id", str(pestana["tab_id"]), nuevo)
+    print(nuevo)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

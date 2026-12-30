@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# El perfil de la persona (lo que hace suyo el Estudio), sin terminal ni
+# jerga: lo usan /mi-estudio y /construir-estudio. Vive en
+# ~/.local/share/termstudy/perfil (es suyo: el instalador no lo toca) y se
+# instala con la copia de la base que guarda el instalador ($TS/base).
+#   ts-perfil entorno              escritorio, distribución, terminal y cómo va
+#                                  el perfil (lo primero que mira /mi-estudio)
+#   ts-perfil carpeta              dónde está el perfil (lo crea si no existe)
+#   ts-perfil comprobar            valida el perfil (tools/perfil.py)
+#   ts-perfil poner sec.clave=valor…   apunta valores en perfil.toml
+#                                  (comprobados: si uno no vale, ninguno)
+#   ts-perfil montar               la parte mecánica del perfil (nombre, icono,
+#                                  guía, botones, comandos del día, sonido) y
+#                                  lo que falta, que es lo creativo
+#   ts-perfil emoji [--asignatura] E…   ¿se pintan bien estos emojis?
+#   ts-perfil sellar               apunta qué archivos de la base sustituye
+#   ts-perfil icono [dibujo.toml]  icono (PNG) y logo de la terminal desde un
+#                                  dibujo (por defecto fuentes/icono.toml)
+#   ts-perfil sonido TIPO          campanita del Gestor (campanita, gota,
+#                                  pajarito, xilofono, cuenco) y la hace sonar
+#   ts-perfil muestrario [temas.toml] [dibujos…]   abre en el navegador una
+#                                  muestra de los temas (y de los iconos)
+#   ts-perfil probar PROGRAMA [ARGS]   lo arranca unos segundos en un terminal
+#                                  falso y dice si aguanta o se cae
+#   ts-perfil copia                guarda el perfil actual en copias/perfil-<fecha>
+#   ts-perfil instalar             instala el Estudio con el perfil (sin terminal;
+#                                  si falta algún programa, la contraseña va en
+#                                  una ventanita)
+#   ts-perfil reiniciar            cierra el Estudio y lo vuelve a abrir
+# Todo va dentro de main: así, si el instalador sustituye este archivo
+# mientras se ejecuta, bash sigue con la versión que ya leyó.
+source "$HOME/.local/share/termstudy/lib/entorno.sh"
+
+main() {
+    local BASE="$TS/base" PERFIL="$TS/perfil" DATOS="$TS/datos"
+    local orden="${1:-}"
+    shift || true
+    [[ -f "$BASE/tools/perfil.py" ]] \
+        || fallo "Falta la copia de TermStudy en $BASE: vuelve a ejecutar el instalador."
+
+    case "$orden" in
+        entorno)
+            entorno
+            ;;
+        carpeta)
+            if [[ ! -f "$PERFIL/perfil.toml" ]]; then
+                mkdir -p "$PERFIL"
+                printf '%s\n' "# Perfil del Estudio (lo prepara /mi-estudio). Claves: $BASE/defectos/perfil.toml" \
+                    "esquema = 1" "" "[perfil]" 'nombre = "mio"' > "$PERFIL/perfil.toml"
+            fi
+            printf '%s\n' "$PERFIL"
+            ;;
+        comprobar)
+            python3 "$BASE/tools/perfil.py" comprobar "$PERFIL"
+            ;;
+        poner)
+            python3 "$BASE/tools/perfil.py" poner "$PERFIL" "$@"
+            ;;
+        montar)
+            python3 "$BASE/tools/perfil.py" montar "$PERFIL"
+            ;;
+        emoji)
+            python3 "$BASE/tools/perfil.py" emoji "$@"
+            ;;
+        sellar)
+            python3 "$BASE/tools/perfil.py" sellar "$PERFIL"
+            ;;
+        icono)
+            local dibujo="${1:-$PERFIL/fuentes/icono.toml}" nombre
+            [[ -f "$dibujo" ]] || fallo "No encuentro el dibujo del icono: $dibujo"
+            nombre="$(valor estudio icono)"
+            python3 "$BASE/tools/icono.py" --desde "$dibujo" --nombre "$nombre" \
+                --salida "$PERFIL/assets/icono" --logo "$PERFIL/config/fastfetch/logo.txt"
+            ;;
+        sonido)
+            local tipo="${1:?falta el tipo de sonido}" wav="$PERFIL/share/campanita.wav"
+            python3 "$BASE/tools/campanita.py" --sonido "$tipo" --salida "$wav" || exit 1
+            pw-play "$wav" 2>/dev/null || paplay "$wav" 2>/dev/null || true
+            ;;
+        muestrario)
+            local temas="${1:-$PERFIL/temas.toml}" html="$TS/cache/muestrario.html"
+            [[ $# -gt 0 ]] && shift
+            [[ -f "$temas" ]] || temas="$BASE/defectos/temas.toml"
+            mkdir -p "$TS/cache"
+            python3 "$BASE/tools/muestrario.py" "$temas" "$html" "$@" || exit 1
+            ts-externo xdg-open "$html" >/dev/null 2>&1 &
+            disown 2>/dev/null || true
+            printf '✓ muestrario abierto en el navegador (%s)\n' "$html"
+            ;;
+        probar)
+            probar "$@"
+            ;;
+        copia)
+            [[ -d "$PERFIL" ]] || { echo "Aún no hay perfil: nada que copiar."; return 0; }
+            local destino
+            destino="$TS/copias/perfil-$(date +%Y%m%d-%H%M%S)"
+            mkdir -p "$TS/copias"
+            cp -a "$PERFIL" "$destino"
+            printf '✓ copia del perfil en %s\n' "$destino"
+            ;;
+        instalar)
+            instalar
+            ;;
+        reiniciar)
+            exec ts-reiniciar
+            ;;
+        *)
+            sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+            return 2
+            ;;
+    esac
+}
+
+fallo() { printf '✗ %s\n' "$*" >&2; exit 1; }
+
+entorno() {
+    local distro="?" asignaturas=() d
+    [[ -r /etc/os-release ]] && distro="$(. /etc/os-release; echo "${ID:-?} (${PRETTY_NAME:-?})")"
+    for d in "$HOME/Estudio"/*/; do
+        [[ -d "$d" ]] && asignaturas+=("$(basename "$d")")
+    done
+    printf 'escritorio: %s\n' "${XDG_CURRENT_DESKTOP:-desconocido}"
+    printf 'sesion: %s\n' "${XDG_SESSION_TYPE:-desconocida}"
+    printf 'distribucion: %s\n' "$distro"
+    printf 'terminal: %s\n' "$(cat "$DATOS/terminal" 2>/dev/null || echo ghostty)"
+    printf 'perfil instalado: %s\n' "$(sed -n "s/^P_PERFIL_NOMBRE=//p" "$DATOS/perfil.env" 2>/dev/null | tr -d "'")"
+    printf 'perfil pendiente: %s\n' "$([[ -e "$DATOS/perfil-pendiente" ]] && echo si || echo no)"
+    printf 'carpeta del perfil: %s (%s)\n' "$PERFIL" "$([[ -f "$PERFIL/perfil.toml" ]] && echo existe || echo aún no existe)"
+    printf 'encargo: %s\n' "$([[ -f "$PERFIL/encargo.md" ]] && echo "$PERFIL/encargo.md" || echo no hay)"
+    printf 'tema elegido: %s\n' "$(cat "$DATOS/tema" 2>/dev/null || echo el de serie)"
+    printf 'asignaturas: %s\n' "${asignaturas[*]:-ninguna}"
+    printf 'base: %s\n' "$BASE"
+}
+
+# Un valor del perfil ya completado con los de por defecto.
+valor() {
+    python3 - "$BASE" "$PERFIL" "$1" "$2" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "tools"))
+import perfil
+print(perfil.cargar(Path(sys.argv[2]))[sys.argv[3]][sys.argv[4]])
+PY
+}
+
+# Arranca un programa en un terminal falso de 100×30 unos segundos: si sigue
+# vivo al final (timeout lo corta) y no ha soltado ningún error de Python,
+# aguanta. Un programa del Rincón no debe terminar solo, así que salir antes
+# (aunque sea con 0) cuenta como caída. Lo que escribió queda en cache/probar.log.
+probar() {
+    [[ $# -gt 0 ]] || fallo "Uso: ts-perfil probar PROGRAMA [ARGS]"
+    local segundos="${TS_PROBAR_SEGUNDOS:-5}" log="$TS/cache/probar.log" orden r
+    mkdir -p "$TS/cache"
+    printf -v orden '%q ' "$@"
+    # El terminal falso es un xterm: TERM fijo (sin él, curses no arranca).
+    TERM=xterm-256color script -qec \
+        "stty cols 100 rows 30 2>/dev/null; timeout --foreground -k 2 $segundos $orden" /dev/null \
+        </dev/null >"$log" 2>&1
+    r=$?
+    if grep -q "Traceback (most recent call last)" "$log"; then r=1; fi
+    if [[ $r -eq 124 ]]; then
+        printf '✓ %s ha aguantado %s s sin errores\n' "$1" "$segundos"
+        return 0
+    fi
+    printf '✗ %s se ha cerrado con el código %s. Lo último que escribió:\n' "$1" "$r"
+    sed -e 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g' -e 's/\x1b[()][A-Z0-9]//g' "$log" | tr -d '\r' \
+        | grep -v '^[[:space:]]*$' | tail -n 25
+    return 1
+}
+
+# Instala el Estudio con el perfil, sin terminal: lo que pase queda en
+# cache/instalar-perfil.log y aquí sale un resumen sin colores.
+instalar() {
+    [[ -f "$PERFIL/perfil.toml" ]] || fallo "Aún no hay perfil en $PERFIL."
+    python3 "$BASE/tools/perfil.py" comprobar "$PERFIL" || fallo "El perfil tiene errores (mira arriba)."
+    local log="$TS/cache/instalar-perfil.log" pendiente=0 extra=() r
+    [[ -e "$DATOS/perfil-pendiente" ]] && pendiente=1
+    [[ "${TS_PERFIL_PRUEBA:-0}" == 1 ]] && extra+=(--prueba)
+    mkdir -p "$TS/cache"
+    export TS_CONTRASENA_MOTIVO="Para preparar tu Estudio hay que instalar algunos programas en el ordenador"
+    bash "$BASE/install.sh" --perfil "$PERFIL" "${extra[@]}" </dev/null >"$log" 2>&1
+    r=$?
+    sed -e 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^(🌱|   ✓|   •|✗|.*¡Listo!)' | tail -n 40
+    if [[ $r -ne 0 ]]; then
+        printf '\n✗ La instalación no ha terminado (código %s). Lo último:\n' "$r"
+        sed -e 's/\x1b\[[0-9;]*m//g' "$log" | tail -n 15
+        printf '(todo en %s)\n' "$log"
+        return 1
+    fi
+    [[ $pendiente == 1 ]] && date +%F > "$DATOS/tour-pendiente"
+    printf '\n✓ Estudio instalado con el perfil. Falta reiniciarlo: ts-perfil reiniciar\n'
+}
+
+main "$@"; exit $?

@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Quita una asignatura del Estudio (Windows), preguntando con ventanitas:
+  1. ¿Quitarla?
+  2. ¿Borrar también su carpeta? → a la Papelera de reciclaje (recuperable)
+     o conservarla sin pestaña (vuelve con ➕ Asignatura y el mismo nombre).
+Después reinicia el Estudio entero (no cierra pestañas en caliente).
+  ts-quitar-asignatura "Genética" """
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import ts_windows as w  # noqa: E402
+
+
+def main() -> int:
+    w.preparar_entorno()
+    os.chdir(w.HOME)
+    nombre = sys.argv[1] if len(sys.argv) > 1 else ""
+    carpeta = w.ESTUDIO / nombre
+    if not nombre or not carpeta.is_dir():
+        return 1
+    if subprocess.call(w.estudio(
+            "ts-dialogo", "si-no", "Quitar asignatura",
+            f"¿Quitar «{nombre}» del Estudio?\n\nEl Estudio se cerrará y se abrirá solo, "
+            "ya sin esta asignatura.", "Sí, quitar", "Cancelar")) != 0:
+        return 1
+    r = subprocess.call(w.estudio(
+        "ts-dialogo", "si-no-cancelar", "Quitar asignatura",
+        f"¿Borrar también la carpeta «{nombre}» con todos sus apuntes?\n\nIrá a la Papelera "
+        "de reciclaje: se puede recuperar.\nSi la conservas, seguirá en 📚 Apuntes, solo que "
+        "sin pestaña.", "Borrar la carpeta", "Conservarla", "Cancelar"))
+    if r == 0:
+        if subprocess.call(w.estudio("ts-papelera", str(carpeta))) != 0:
+            return 1
+        hecho = f"«{nombre}» quitada y su carpeta enviada a la Papelera"
+    elif r == 1:
+        ocultas = w.DATOS / "asignaturas-ocultas.txt"
+        lineas = w.leer(ocultas).splitlines()
+        if nombre not in lineas:
+            w.escribir(ocultas, "".join(l + "\n" for l in lineas + [nombre] if l))
+        hecho = f"«{nombre}» quitada; su carpeta sigue en 📚 Apuntes"
+    else:
+        return 1
+    subprocess.call(w.estudio("ts-notificar", "🚮 Asignatura quitada",
+                              f"{hecho}. Para recuperarla: ➕ Asignatura con el mismo nombre."))
+    print(hecho, flush=True)
+    subprocess.call(w.estudio("ts-reiniciar"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
