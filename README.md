@@ -53,7 +53,7 @@ más estudiantes que quieran usar la IA para estudiar mejor, y aquí estamos.
 
 ## Requisitos
 
-- Una cuenta de **Claude Pro** o superior. (Otros asistentes, en estudio.)
+- Una cuenta de **Claude Pro** o superior. (Otros asistentes, [en estudio](https://github.com/Alvarinto/TermStudy/issues/2).)
 - Conexión a internet.
 - Uno de estos sistemas, de 64 bits (x86_64):
 

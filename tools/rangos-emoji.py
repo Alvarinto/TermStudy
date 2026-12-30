@@ -4,7 +4,7 @@
   python3 tools/rangos-emoji.py NotoEmoji.ttf   (necesita fonttools)
 
 Los usa plataformas/windows/capa/config/rio/config.toml (emojis sin color
-en Windows, issue #5).
+en Windows, issue #1).
 
 Dentro de un rango solo hay caracteres de la fuente o sin asignar en Unicode
 (nada que saldría como un cuadradito vacío). En Rio 0.5.2 el final del rango

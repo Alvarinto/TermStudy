@@ -69,7 +69,7 @@ DESCARGAS = {  # nombre: (url, sha256)
              "0d79b601877b33804cb633f466dea9527b5cd1df812f74d95e2d7417a0b1adf4"),
     "simbolos": (f"{GH}/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.zip",
                  "fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc"),
-    # Emojis sin color, mientras Rio pinte mal los de color en Windows (issue #5):
+    # Emojis sin color, mientras Rio pinte mal los de color en Windows (issue #1):
     # la config de Rio de Windows se los manda a esta fuente con symbol-map.
     "notoemoji": ("https://raw.githubusercontent.com/google/fonts/"
                   "e7db6ca603fd4862010383ff17ffd6cc4ffac1c0/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",

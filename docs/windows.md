@@ -3,8 +3,7 @@
 Objetivo: que alguien sin conocimientos de informática instale TermStudy en
 Windows 10/11 con un doble clic y lo use igual que en Linux. **Sin WSL**: WSL
 obliga a activar la virtualización, pedir permisos de administrador y
-reiniciar, y deja los apuntes lejos del Explorador y de la Papelera. El análisis
-completo está en la issue «TermStudy en Windows nativo (sin WSL)».
+reiniciar, y deja los apuntes lejos del Explorador y de la Papelera.
 
 ## Instalar (para la persona)
 
@@ -46,7 +45,7 @@ estructura que en Linux, así el resto del Estudio no cambia):
 | Poppler (`pdftoppm`, `pdfinfo`) | 26.09.0 (poppler-windows `v26.09.0-0`) | Abre los PDF por páginas, para que Claude lea solo las que hacen falta y gaste menos. Los `.exe` y sus DLL van en `bin\`; sus datos, en `share\poppler`. Si no se puede instalar, se avisa y lo demás sigue |
 | zjstatus | 0.25.0 | Barra de abajo |
 | Nerd Fonts | 3.5.1 | BlexMono y Symbols, en las fuentes del usuario |
-| Noto Emoji | google/fonts `e7db6ca` | Emojis sin color mientras Rio pinte mal los de color (issue #5) |
+| Noto Emoji | google/fonts `e7db6ca` | Emojis sin color mientras Rio pinte mal los de color (issue #1) |
 | Claude Code | `CLAUDE_VERSION` de `install.sh` | Su instalador oficial, si no estaba (`~\.local\bin\claude.exe`) |
 
 Fuera de esa carpeta (todo apuntado en el manifiesto): `~\Estudio`, las
@@ -96,12 +95,12 @@ tiene pantalla. A mano, todo ✅:
 3. **Rio**: el tema elegido (Rio no sabe el modo de Windows: `theme =
    "estudio-actual"`, que escriben `ts-tema` y `ts-ventana`) y los emojis,
    de momento sin color (Noto Emoji con `symbol-map`; los de color salían
-   pequeños y subidos, issue #5).
+   pequeños y subidos, issue #1).
 4. **Zellij**: zjstatus con `file:C:/…` y su permiso preconcedido (la clave
    con `/`: con `\` Zellij descartaba `permissions.kdl` y preguntaba en
    cada pestaña).
 5. **Claude Code**: hooks, barra de estado, reglas `PowerShell(…)`, y
-   instalar el perfil desde Claude y reiniciar (issue #6).
+   instalar el perfil desde Claude y reiniciar.
 6. **mado** sin árbol (tecla «b» por `write-chars`) y la recarga al escribir
    Claude.
 7. **yazi** sin `file`: abre `.md` y `.pdf` por extensión; 🏡 Estudio,

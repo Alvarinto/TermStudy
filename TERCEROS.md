@@ -21,7 +21,7 @@ descargan fijados: ver las filas «solo Windows»).
 | [Poppler](https://poppler.freedesktop.org) (`pdftoppm`, `pdfinfo`) | Que Claude lea solo las páginas que hacen falta de un PDF (opcional) | **GPL-2.0 o GPL-3.0**; el binario de Windows, GPL-3.0 (ver abajo) | Paquete del sistema (Linux); descarga fija (Windows) |
 | [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) (BlexMono, Symbols) | Fuentes | OFL-1.1 (IBM Plex) y MIT | Descarga fija |
 | [Noto Emoji](https://github.com/google/fonts/tree/main/ofl/notoemoji) | Emojis sin color (solo Windows) | OFL-1.1 | Descarga fija |
-| [tdf](https://github.com/itsjunetime/tdf) | PDF dentro del terminal | **AGPL-3.0** | Binario compilado sin cambios desde el commit fijado `de00504` por el workflow `.github/workflows/tdf.yml`, que lo publica con su fuente completa (dependencias vendorizadas) en una release propia `tdf-<versión>`; `install.sh` lo descarga con la suma fijada |
+| [tdf](https://github.com/itsjunetime/tdf) | PDF dentro del terminal | **AGPL-3.0** | Binario compilado sin cambios desde el commit fijado `de00504` por el workflow `.github/workflows/tdf.yml`, que lo publica con su fuente completa (dependencias vendorizadas) en una release propia `tdf-<versión>`; `install.sh` lo descarga con la suma fijada. **Aún no está publicado**: de momento los PDF se abren con el visor del sistema |
 | [Ghostty](https://github.com/ghostty-org/ghostty) | Terminal | MIT | Paquete del sistema |
 | [Rio](https://github.com/raphamorim/rio) | Terminal (opcional en Linux; la de Windows) | MIT | Paquete del sistema (Linux); descarga fija de la versión portable (Windows) |
 | [Python](https://www.python.org) ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)) | Programas del Estudio (solo Windows) | PSF-2.0 (CPython); MPL-2.0 (la compilación) | Descarga fija |
@@ -61,6 +61,3 @@ redistribuye Poppler: el instalador de Windows lo descarga de su publicación.
   `opt/poppler/share/poppler/COPYING*`.
 - No se debe volver a publicar ese zip desde este proyecto: obligaría a ofrecer
   también todo su código fuente.
-
-> Antes de publicar: revisar que cada licencia de esta tabla sigue siendo
-> la que indica su repositorio.

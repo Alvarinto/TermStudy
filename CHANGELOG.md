@@ -178,7 +178,7 @@ está probado a mano en Windows 11 (`docs/windows.md`).
   zjstatus ya no pide permiso en cada pestaña (la ruta con `\` del
   permiso concedido rompía `permissions.kdl` y Zellij lo descartaba).
 - Emojis **sin color** en Windows, de momento: Rio pinta los de color
-  pequeños y desplazados hacia arriba (issue #5, lo arregla la PR 1564 de
+  pequeños y desplazados hacia arriba (issue #1, lo arregla la PR 1564 de
   Rio). Se dibujan con Noto Emoji como letras, alineados y del color del
   texto (`symbol-map` en la config de Rio, rangos con `tools/rangos-emoji.py`).
 - Capa de plataforma (`tools/perfil.py preparar --plataforma windows`):
