@@ -51,7 +51,7 @@ set -euo pipefail
 # el mismo puerto y saldría con EADDRINUSE antes de hacer nada.
 unset BUN_INSPECT BUN_INSPECT_CONNECT_TO BUN_INSPECT_NOTIFY
 
-VERSION="0.5.0"
+VERSION="0.5.1"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FECHA="$(date +%Y%m%d-%H%M%S)"
 # shellcheck source=lib/entorno.sh
