@@ -6,7 +6,11 @@ name: Comprobar
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   perfiles:
@@ -211,7 +215,7 @@ jobs:
           }
           if (Test-Path "$TS\bin\ts-contrasena") { throw "se ha instalado un script de bash" }
           if (-not (Select-String -Quiet '^support_kitty_keyboard_protocol false' "$TS\config\zellij\config.kdl")) { throw "Zellij con el protocolo de kitty" }
-          # Emojis sin color (issue #5): la fuente instalada y Rio mandándole los emojis
+          # Emojis sin color (issue #1): la fuente instalada y Rio mandándole los emojis
           if (-not (Test-Path "$env:LOCALAPPDATA\Microsoft\Windows\Fonts\NotoEmoji.ttf")) { throw "falta Noto Emoji" }
           if (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts' -Name 'NotoEmoji (TrueType)' -ErrorAction SilentlyContinue)) { throw "Noto Emoji sin registrar" }
           & $PY -c "import tomllib; m = tomllib.load(open(r'$TS\config\rio\config.toml', 'rb'))['fonts']['symbol-map']; assert len(m) > 50 and all(x['font-family'] == 'Noto Emoji' for x in m); print(len(m), 'rangos de emoji')"

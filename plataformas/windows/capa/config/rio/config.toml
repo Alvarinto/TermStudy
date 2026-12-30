@@ -22,7 +22,7 @@ dark = "estudio-oscuro"
 size = 17
 family = "BlexMono Nerd Font"
 # Emojis sin color (Noto Emoji, la instala el instalador), mientras Rio pinte
-# los de color pequeños y desplazados hacia arriba en Windows (issue #5; lo
+# los de color pequeños y desplazados hacia arriba en Windows (issue #1; lo
 # arregla la PR 1564 de Rio). Así se dibujan como letras: alineados y del
 # color del texto. Solo los emojis anchos que tiene la fuente (generado con
 # tools/rangos-emoji.py); el final de cada rango no se incluye.

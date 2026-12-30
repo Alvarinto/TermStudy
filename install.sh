@@ -362,9 +362,9 @@ ZJSTATUS_SHA="282ceab219e56e1908c9fac33907241fe6c3e1ef7d85faab3e5f438cef87b8fe"
 
 # tdf (visor de PDF en el terminal) lo compila tools/compilar-tdf.sh y se
 # publica en su propia release (tdf-<versión>), que nunca se pisa: cambiar el
-# binario rompería la suma fijada aquí. Hay que fijar TS_REPO y TDF_SHA256 al
+# binario rompería la suma fijada aquí. Hay que fijar TDF_SHA256 al
 # publicar; con el sha vacío no se descarga y los PDF se abren con okular.
-TS_REPO="https://github.com/CAMBIAR/TermStudy"
+TS_REPO="https://github.com/Alvarinto/TermStudy"
 TDF_VERSION="0.5.0"
 TDF_URL="$TS_REPO/releases/download/tdf-$TDF_VERSION/tdf-$TDF_VERSION-x86_64-linux"
 TDF_SHA256=""
