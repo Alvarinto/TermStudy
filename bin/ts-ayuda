@@ -14,6 +14,7 @@ digitalizar, sistema, terminal (vale también el principio: «pdf», «dig»…)
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,10 +37,19 @@ GESTORES = (  # (ID u otro ID_LIKE, programa)
 )
 
 
+def visor_pdf() -> str:
+    """El .desktop del visor de PDF por defecto de la persona («» si no se sabe)."""
+    try:
+        return subprocess.run(["ts-externo", "xdg-mime", "query", "default", "application/pdf"],
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def datos_equipo() -> dict[str, str]:
     """Qué es este ordenador, para que la ayuda no diga cosas que no son."""
     if os.name == "nt":
-        return {"kde": "", "SISTEMA": "Windows", "PAQUETES": "winget", "ESCRITORIO": "Windows",
+        return {"kde": "", "okular": "", "SISTEMA": "Windows", "PAQUETES": "winget", "ESCRITORIO": "Windows",
                 "ARCHIVOS": "el Explorador de archivos", "VISOR_PDF": "tu visor de PDF",
                 "TIENDA": "Microsoft Store"}
     os_rel: dict[str, str] = {}
@@ -62,13 +72,15 @@ def datos_equipo() -> dict[str, str]:
         tienda = "Software"
     else:
         tienda = "la tienda de programas"
+    okular = "okular" in visor_pdf().lower()
     return {
         "kde": "si" if kde else "",
+        "okular": "si" if okular else "",
         "SISTEMA": " ".join(x for x in (os_rel.get("NAME"), os_rel.get("VERSION_ID")) if x) or "Linux",
         "PAQUETES": paquetes or "el gestor de paquetes",
         "ESCRITORIO": escritorio,
         "ARCHIVOS": "Dolphin" if kde else "el gestor de archivos",
-        "VISOR_PDF": "Okular" if kde else "tu visor de PDF",
+        "VISOR_PDF": "Okular" if okular else "tu visor de PDF",
         "TIENDA": tienda,
     }
 
@@ -77,24 +89,28 @@ def adaptar(texto: str, equipo: dict[str, str]) -> str:
     """Sustituye {{MARCADORES}} y quita lo que no vale para este equipo.
 
     `<!-- si:kde -->` … `<!-- fin -->` (o `si:otro`) para bloques y
-    `<!--kde-->` / `<!--otro-->` al final de una línea suelta.
+    `<!--kde-->` / `<!--otro-->` al final de una línea suelta. Igual con
+    `okular` / `otro-visor`, según el visor de PDF por defecto.
     """
-    kde = bool(equipo["kde"])
+    vale = {"kde": bool(equipo["kde"]), "okular": bool(equipo["okular"])}
+    vale |= {"otro": not vale["kde"], "otro-visor": not vale["okular"]}
     salida, ocultar = [], False
     for linea in texto.splitlines():
         marca = linea.strip()
-        if marca in ("<!-- si:kde -->", "<!-- si:otro -->"):
-            ocultar = (marca == "<!-- si:kde -->") != kde
+        bloque = re.fullmatch(r"<!-- si:([a-z-]+) -->", marca)
+        if bloque and bloque[1] in vale:
+            ocultar = not vale[bloque[1]]
             continue
         if marca == "<!-- fin -->":
             ocultar = False
             continue
         if ocultar:
             continue
-        if "<!--kde-->" in linea or "<!--otro-->" in linea:
-            if ("<!--kde-->" in linea) != kde:
+        suelta = re.search(r"<!--([a-z-]+)-->", linea)
+        if suelta and suelta[1] in vale:
+            if not vale[suelta[1]]:
                 continue
-            linea = linea.replace("<!--kde-->", "").replace("<!--otro-->", "").rstrip()
+            linea = linea.replace(suelta[0], "").rstrip()
         salida.append(linea)
     resultado = "\n".join(salida)
     for clave, valor in equipo.items():

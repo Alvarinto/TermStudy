@@ -408,9 +408,10 @@ vendor/                     tdf (no va en git: binario y fuente, AGPL)
   mado para `.md` o `tdf --max-wide 1` para PDF. `ts-leer`/`ts-pdf` dejan
   la ruta en `$XDG_RUNTIME_DIR/termstudy-visor.{md,pdf}` y matan el programa que
   muestra (`termstudy-visor.pid`); el bucle abre el siguiente. El doble clic en
-  un PDF abre **Okular**; "Ver aquí" = `ts-pdf --aqui` (panel con tdf, que
+  un PDF abre el **visor por defecto de la persona** (`xdg-open`; Okular
+  solo si no hay ninguno, y solo entonces lo instala `install.sh`); "Ver aquí" = `ts-pdf --aqui` (panel con tdf, que
   en Zellij a veces sale pixelado o mal dimensionado). Modo por defecto de
-  `ts-pdf` en `~/.local/share/termstudy/visor-pdf`: `okular`, `panel`,
+  `ts-pdf` en `~/.local/share/termstudy/visor-pdf`: `sistema`, `panel`,
   `flotante`. Clic derecho = menú de openers (incluye «Preguntar a
   Claude»).
 - **Asignaturas al día**: `ts-estudio` compara las pestañas de la sesión

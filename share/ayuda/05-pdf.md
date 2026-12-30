@@ -1,8 +1,8 @@
 # 📄 PDF
 
 Tus PDF (temas del profesor, artículos, apuntes escaneados) se pueden ver de
-dos maneras. **{{VISOR_PDF}}** es un programa aparte y se ve perfecto: es el
-recomendado. El **visor rápido** los enseña dentro del Estudio, pero a veces
+dos maneras. **{{VISOR_PDF}}** (el que tengas puesto por defecto en el
+ordenador) es un programa aparte y se ve perfecto: es el recomendado. El **visor rápido** los enseña dentro del Estudio, pero a veces
 se ve algo pixelado.
 
 ## Con el ratón
@@ -13,7 +13,7 @@ se ve algo pixelado.
   dentro del Estudio.
 - En {{VISOR_PDF}}, la **rueda** pasa las páginas.
 
-<!-- si:kde -->
+<!-- si:okular -->
 ## Atajos de teclado en Okular
 
 | Teclas | Qué hacen |
@@ -31,18 +31,18 @@ se ve algo pixelado.
 | **Ctrl + Z** | Deshacer |
 | **Ctrl + S** | Guardar (tus subrayados y notas se quedan en el PDF) |
 <!-- fin -->
-<!-- si:otro -->
+<!-- si:otro-visor -->
 ## Atajos de teclado en {{VISOR_PDF}}
 
 Cada visor tiene los suyos: **Ctrl + F** suele buscar y **Ctrl + +** / **Ctrl + -**
 acercar y alejar. Mira sus menús para el resto.
 <!-- fin -->
 
-<!-- si:kde -->
+<!-- si:okular -->
 > Truco: copia un párrafo con **Ctrl + 4** y **Ctrl + C**, y pégaselo a
 > Claude con **Ctrl + Shift + V** para que te lo explique.
 <!-- fin -->
-<!-- si:otro -->
+<!-- si:otro-visor -->
 > Truco: selecciona un párrafo con el ratón, cópialo con **Ctrl + C** y
 > pégaselo a Claude con **Ctrl + Shift + V** para que te lo explique.
 <!-- fin -->
@@ -71,4 +71,4 @@ Haz clic en el PDF antes, para que las teclas le lleguen.
 - **No encuentras una palabra que sí está** → puede que el PDF sea una foto
   de un papel: ahí no hay texto que buscar. Para eso está 📷 **Digitalizar**.
 - **Sale en pantalla completa y no sabes salir** → **Esc**.
-  En Okular, también **Ctrl + Shift + F** otra vez. <!--kde-->
+  En Okular, también **Ctrl + Shift + F** otra vez. <!--okular-->
