@@ -538,8 +538,10 @@ nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
   lo guardado e instala `anterior/base`, sin necesitar internet. `volver` hace
   lo mismo a mano. Registro: `cache/actualizar.log`.
 - `datos/actualizacion-a-medias` existe desde que empieza un instalador hasta
-  que uno acaba bien (lleva su PID). Es lo que dice si hay que repetir o volver;
-  la fase de `actualizacion.json` es solo para enseñarla.
+  que uno acaba bien (lleva su PID; `install.sh` a mano la pone al cambiar de
+  versión). Eso, o que la base y `datos/version` no coincidan, es lo que dice si
+  hay que repetir o volver (`mezclada`), y entonces `anterior/` no se toca. La
+  fase de `actualizacion.json` es solo para enseñarla.
 - `--actualizar` instala el perfil de `datos/perfil-instalado`, no el de su
   carpeta, y no descarga lo que ya está entero (`datos/descargado/`). No quites
   esa opción: la usa la versión que ya está instalada.

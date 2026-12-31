@@ -969,9 +969,14 @@ limpiar_obsoletos() {
 # ni su carpeta ni la copia, se para: instalar el neutro sería perderlo.
 elegir_perfil() {
     local origen
-    # Un corte justo al cambiar la copia (guardar_perfil).
+    # Un corte justo al cambiar la copia (guardar_perfil): si ya se apartó la
+    # vieja, la nueva está entera.
     if [[ ! -e "$PERFIL_COPIA" && -e "$DATOS/.perfil-instalado.vieja" ]]; then
-        mv "$DATOS/.perfil-instalado.vieja" "$PERFIL_COPIA"
+        if [[ -e "$DATOS/.perfil-instalado.nueva" ]]; then
+            mv "$DATOS/.perfil-instalado.nueva" "$PERFIL_COPIA"
+        else
+            mv "$DATOS/.perfil-instalado.vieja" "$PERFIL_COPIA"
+        fi
     fi
     origen="$(cat "$DATOS/perfil-origen" 2>/dev/null || true)"
     if [[ $ACTUALIZAR == 1 && -f "$PERFIL_COPIA/perfil.toml" ]]; then
@@ -1107,7 +1112,14 @@ main() {
     else
         printf '%s🌱 Instalando TermStudy %s%s\n' "$c_paso" "$VERSION" "$c_0"
         local p
-        for p in "${PASOS[@]}"; do "paso_$p"; done
+        for p in "${PASOS[@]}"; do
+            # Desde binarios se cambian cosas: si otra versión se corta aquí,
+            # ts-actualizar tiene que saber que esto es una mezcla.
+            if [[ "$p" == binarios && $ACTUALIZAR == 0 && -s "$DATOS/version" && "$(cat "$DATOS/version")" != "$VERSION" ]]; then
+                echo "a mano" > "$DATOS/actualizacion-a-medias"
+            fi
+            "paso_$p"
+        done
         guardar_perfil
         limpiar_obsoletos
         # Solo cuando todo ha ido bien: si algo falla a medias, la siguiente

@@ -260,9 +260,10 @@ def elegir_perfil() -> Path:
     carpeta ni la copia, se para: instalar el neutro sería perderlo."""
     guardado, copia = DATOS / "perfil-origen", DATOS / "perfil-instalado"
     inicial = DIR / "perfiles" / "inicial"
-    vieja = DATOS / ".perfil-instalado.vieja"
-    if vieja.exists() and not copia.exists():   # un corte justo al cambiar la copia
-        vieja.rename(copia)
+    nueva, vieja = DATOS / ".perfil-instalado.nueva", DATOS / ".perfil-instalado.vieja"
+    if vieja.exists() and not copia.exists():
+        # Un corte justo al cambiar la copia: si se apartó la vieja, la nueva está entera.
+        (nueva if nueva.exists() else vieja).rename(copia)
     origen = guardado.read_text(encoding="utf-8").strip() if guardado.is_file() else ""
     if origen and (Path(origen) / "perfil.toml").is_file():
         perfil = Path(origen)

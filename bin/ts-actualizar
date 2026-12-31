@@ -119,6 +119,12 @@ def canal() -> str:
     return "beta" if leer(DATOS / "canal") == "beta" else "estable"
 
 
+def mezclada() -> bool:
+    """¿Quedó una instalación a medias, de aquí o hecha a mano?"""
+    base, version = version_de(BASE), instalada()
+    return A_MEDIAS.exists() or bool(base and version and base != version)
+
+
 def marcar(fase: str, version: str = "", mensaje: str = "") -> None:
     escribir(MARCHA, json.dumps({"fase": fase, "version": version, "mensaje": mensaje,
                                  "cuando": int(time.time())}, ensure_ascii=False))
@@ -364,7 +370,7 @@ def guardar_anterior() -> None:
     """Lo instalado ahora, en anterior/. Con una actualización a medias, $TS ya es
     una mezcla: entonces vale la copia que había."""
     recuperar_anterior()
-    if A_MEDIAS.exists() and version_de(ANTERIOR / "base"):
+    if mezclada() and version_de(ANTERIOR / "base"):
         return
     if not (BASE / "install.sh").is_file():
         raise Fallo("Falta la copia de TermStudy con la que se podría volver atrás: "
@@ -390,8 +396,10 @@ def reponer_anterior(descargas: Path) -> bool:
         elegido = {k: v for k, v in leer_json(AJUSTES).items() if k in ("model", "effortLevel")}
         if AJUSTES.is_file():
             copiar(AJUSTES, TS / "copias" / time.strftime("%Y%m%d-%H%M%S-volver") / "settings.json")
+        solo_app = leer(DATOS / "superficie") == "app"   # ahí no van los programas de la terminal
         for nombre, sitio in INSTALADO.items():
-            copiar(ANTERIOR / "instalado" / nombre, sitio)
+            if nombre == "settings.json" or not solo_app:
+                copiar(ANTERIOR / "instalado" / nombre, sitio)
         # Lo que la persona elige en el Gestor no se deshace.
         ajustes = leer_json(AJUSTES)
         if ajustes and elegido:
@@ -404,6 +412,8 @@ def reponer_anterior(descargas: Path) -> bool:
 def comprobar_perfil(base: Path) -> None:
     """¿Vale el perfil instalado con esa versión? Mejor saberlo antes de tocar nada."""
     herramienta = base / "tools/perfil.py"
+    if Path(leer(DATOS / "perfil-origen")).parts[-2:] == ("perfiles", "inicial"):
+        return   # el neutro es de la base: se instala el de esa versión
     if not (PERFIL / "perfil.toml").is_file() or not herramienta.is_file():
         return
     r = subprocess.run([sys.executable, str(herramienta), "comprobar", str(PERFIL)],
@@ -435,7 +445,7 @@ def actualizar() -> str:
         mirar(ahora=True)
         nueva = pendiente(con_saltada=True)
         if nueva is None:
-            if A_MEDIAS.exists():   # la que se cortó ya no está publicada
+            if mezclada():   # la que se cortó ya no está publicada, o se hizo a mano
                 return volver(saltarla=False)
             marcar("")
             return ""
@@ -490,7 +500,10 @@ def volver_atras(version: str, descargas: Path) -> None:
 def volver(saltarla: bool = True) -> str:
     recuperar_anterior()
     anterior, actual = version_de(ANTERIOR / "base"), instalada()
-    if not anterior or (anterior == actual and not A_MEDIAS.exists()):
+    if not anterior and mezclada():
+        raise Fallo("La última instalación se quedó a medias y no hay copia de la anterior: "
+                    "repite la instalación como la hiciste.")
+    if not anterior or (anterior == actual and not mezclada()):
         raise Fallo("No hay ninguna versión anterior a la que volver.")
     comprobar_perfil(ANTERIOR / "base")
     marcar("volviendo", anterior)
@@ -571,9 +584,9 @@ def estado() -> dict:
     if not ahora:
         # Se apagó el ordenador o se cerró la sesión. Antes de instalar no se
         # había cambiado nada; después, hay que repetirla o volver.
-        if A_MEDIAS.exists():
+        if mezclada():
             fase = "rota" if fase == "rota" else "a-medias"
-        elif fase in ("mirando", "bajando", "instalando", "volviendo", "esperando"):
+        elif fase in ("mirando", "bajando", "instalando", "volviendo", "esperando", "rota"):
             fase = ""
     nueva = pendiente()
     return {"instalada": instalada(), "canal": canal(),

@@ -327,6 +327,43 @@ echo '{"model": "opus", "hooks": ["viejo", "nuevo"]}' > "$TS/claude/settings.jso
     (e.ts / "anterior").rename(e.ts / ".anterior.vieja")
     se_arregla("cortada al cambiar la copia de la anterior", e, "volver")
 
+    # La 1.1.0 falla y se vuelve; luego alguien la prueba a mano y falla igual.
+    def a_mano() -> Estudio:
+        e = nuevo()
+        publicar("1.1.0", paquete("1.1.0", "false"))
+        e.orden("instalar", "--aqui")
+        (e.ts / "base/install.sh").write_text(GUION % ("1.1.0", "false"))
+        return e
+
+    e = a_mano()
+    ver("una a mano que falla también se nota", e.estado()["fase"] == "a-medias", e.estado())
+    se_arregla("… y «volver» la arregla", e, "volver")
+    e = a_mano()
+    r = e.orden("instalar", "--aqui")
+    ver("… y otro intento que falla no pierde la copia buena", r.returncode == 1 and "la que tenías" in r.stderr
+        and e.version() == "1.0.0" and 'VERSION="1.0.0"' in (e.ts / "anterior/base/install.sh").read_text()
+        and 'VERSION="1.0.0"' in (e.ts / "base/install.sh").read_text(), (r, e.estado()))
+    (e.datos / "actualizacion.json").write_text('{"fase": "rota", "mensaje": "viejo"}')
+    ver("«rota» deja de constar cuando ya está arreglado", e.estado()["fase"] == "", e.estado())
+    shutil.rmtree(e.ts / "anterior")
+    (e.ts / "base/install.sh").write_text(GUION % ("1.1.0", ""))
+    r = e.orden("volver", "--aqui")
+    ver("a medias y sin copia: dice qué hacer", r.returncode == 1 and "repite la instalación" in r.stderr, r)
+
+    # Una versión futura que ya no acepte el neutro de esta.
+    exigente = {"termstudy/tools/perfil.py": b"import sys; sys.exit('esquema antiguo')"}
+    for origen, vale in (("/x/perfiles/inicial", True), ("/x/mio", False)):
+        e = nuevo()
+        (e.datos / "perfil-instalado").mkdir()
+        (e.datos / "perfil-instalado/perfil.toml").touch()
+        (e.datos / "perfil-origen").write_text(origen + "\n")
+        publicar("1.1.0", paquete("1.1.0", extra=exigente))
+        r = e.orden("instalar", "--aqui")
+        ver(f"perfil que no encaja con la nueva ({Path(origen).name}): "
+            + ("el neutro no cuenta" if vale else "se dice sin tocar nada"),
+            e.version() == ("1.1.0" if vale else "1.0.0") and (vale or "no encaja" in r.stderr
+            and not (e.ts / "instaladores.txt").exists()), r)
+
     e = cortada()
     ver("una cortada se nota", e.estado()["fase"] == "a-medias", e.estado())
     r = e.orden("instalar", "--aqui")
@@ -411,6 +448,12 @@ def funciones() -> None:
         and (datos / "perfil-instalado/perfil.toml").exists() and not (datos / ".perfil-instalado.vieja").exists(), r)
     a.chmod(0o755)
     (datos / "perfil-instalado").rename(datos / ".perfil-instalado.vieja")
+    shutil.copytree(a, datos / ".perfil-instalado.nueva")
+    (datos / ".perfil-instalado.nueva/perfil.toml").write_text('nombre = "recién puesto"\n')
+    r = bash(home, 'cp -r "$DATOS" "$HOME/aparte"; DATOS="$HOME/aparte"; PERFIL_COPIA="$DATOS/perfil-instalado"; '
+                   'ACTUALIZAR=1; elegir_perfil; cat "$PERFIL/perfil.toml"')
+    ver("… ni deja la de antes si la nueva ya estaba", "recién puesto" in r.stdout, r)
+    shutil.rmtree(datos / ".perfil-instalado.nueva")
     shutil.rmtree(a)
     r = bash(home, 'elegir_perfil; cat "$PERFIL/perfil.toml"')
     ver("un corte al cambiar la copia del perfil no la pierde", r.returncode == 0 and 'nombre = "a"' in r.stdout, r)
@@ -525,6 +568,18 @@ def reales(home: Path) -> None:
         and e.version() == "99.0.0" and 'VERSION="99.0.0"' in (e.ts / "base/install.sh").read_text(), r)
     ver("y lo de la persona sigue idéntico", huella(*suyos) == antes,
         {k for k in antes if huella(*suyos).get(k) != antes[k]})
+    # La misma versión rota, instalada a mano.
+    a_mano = TEMPORAL / "a-mano"
+    with zipfile.ZipFile(io.BytesIO(paquete_real("99.0.1", romper=True))) as z:
+        z.extractall(a_mano)
+    r = subprocess.run(["bash", a_mano / "termstudy/install.sh", "--prueba"],
+                       env={"TS_DESCARGAS": str(TEMPORAL / "descargas"), **os.environ, "HOME": str(home)},
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    notada = e.estado()["fase"]
+    r2 = e.orden("volver", "--aqui", ruta=f"{sin_curl}:")
+    ver("rota a mano: se nota y «volver» deja lo anterior", r.returncode == 1 and notada == "a-medias"
+        and r2.returncode == 0 and e.version() == "99.0.0" and gestor() == ["99.0.0"]
+        and huella(*suyos) == antes, (r.stderr[-300:], notada, r2, e.version(), gestor()))
     if not a_medida:
         r = subprocess.run(["bash", RAIZ / "install.sh", "--prueba"], env={**os.environ, "HOME": str(home)},
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
