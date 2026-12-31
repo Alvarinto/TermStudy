@@ -4,7 +4,7 @@ Cada versión tiene una sección **Para perfiles**: lo que conviene revisar si
 tu perfil sustituye archivos de la base o usa claves nuevas. Una versión
 mayor solo sube cuando cambia el esquema del perfil (y entonces se migra solo).
 
-## 0.6.0 (en preparación)
+## 0.6.0
 
 - **Botón 🔄 Actualizar en el Gestor** (Linux): el Estudio mira una vez al día si
   hay versión nueva, sin enviar nada tuyo, y te enseña las novedades. Se instala
