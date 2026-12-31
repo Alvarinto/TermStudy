@@ -18,10 +18,14 @@
 #                                    modelo, esfuerzo) sustituyen a los que
 #                                    hubiera; es automático al pasar del
 #                                    perfil «inicial» a uno propio
+#       bash install.sh --actualizar lo usa ts-actualizar: el perfil es el que
+#                                    está instalado (su copia), aunque el
+#                                    original tenga cambios a medio hacer
 #
 # Perfil: --perfil, si no el de la última instalación, si no ./perfil (un
-# fork) y si no perfiles/inicial (el neutro: el Estudio arranca con
-# /mi-estudio para que Claude prepare el perfil de la persona).
+# fork), si no la copia del que está instalado (datos/perfil-instalado) y si
+# no perfiles/inicial (el neutro: el Estudio arranca con /mi-estudio para que
+# Claude prepare el perfil de la persona).
 # tools/perfil.py monta con él un «escenario» (la base con el perfil encima
 # y los marcadores @…@ ya sustituidos) y todo se instala desde ahí.
 #
@@ -51,7 +55,7 @@ set -euo pipefail
 # el mismo puerto y saldría con EADDRINUSE antes de hacer nada.
 unset BUN_INSPECT BUN_INSPECT_CONNECT_TO BUN_INSPECT_NOTIFY
 
-VERSION="0.5.1"
+VERSION="0.6.0"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FECHA="$(date +%Y%m%d-%H%M%S)"
 # shellcheck source=lib/entorno.sh
@@ -69,7 +73,9 @@ ORIGINALES="$COPIAS/originales"
 MANIFIESTO="$DATOS/manifiesto.txt"
 PRUEBA=0
 ESTRENAR=0
+ACTUALIZAR=0                            # lo lanza ts-actualizar (--actualizar)
 PERFIL=""
+PERFIL_COPIA="$DATOS/perfil-instalado"  # copia del perfil de la última instalación
 TERMINAL=""                             # ghostty | rio (datos/terminal)
 SUPERFICIE=""                           # terminal | app | ambas (datos/superficie)
 SUPERFICIE_ANTERIOR=""                  # la de la instalación anterior, si la hay
@@ -142,33 +148,43 @@ poner_dir() {
     done < <(find "$origen" -type f -print0)
 }
 
-# Descarga un archivo y comprueba su sha256. Con TS_DESCARGAS=<carpeta>
-# reutiliza lo ya bajado (para pruebas repetidas).
-descargar() {
-    local url="$1" destino="$2" sha="$3" guardado=""
-    if [[ -n "${TS_DESCARGAS:-}" ]]; then
-        guardado="$TS_DESCARGAS/$sha"
-        if [[ -f "$guardado" ]]; then
-            cp "$guardado" "$destino"
-            return 0
-        fi
-    fi
-    curl -fsSL --retry 3 "$url" -o "$destino" || fallo "No se pudo descargar $url"
-    echo "$sha  $destino" | sha256sum -c --quiet - \
-        || fallo "El archivo descargado no es el esperado: $url"
-    if [[ -n "$guardado" ]]; then mkdir -p "$TS_DESCARGAS"; cp "$destino" "$guardado"; fi
-}
-
-# Como descargar(), pero devuelve error en vez de abortar (para lo opcional).
+# Descarga un archivo y comprueba su sha256; devuelve error si no puede. Con
+# TS_DESCARGAS=<carpeta> reutiliza lo ya bajado (ts-actualizar y las pruebas).
 descargar_opcional() {
-    local url="$1" destino="$2" sha="$3" guardado=""
-    if [[ -n "${TS_DESCARGAS:-}" ]]; then
-        guardado="$TS_DESCARGAS/$sha"
-        if [[ -f "$guardado" ]]; then cp "$guardado" "$destino"; return 0; fi
+    local url="$1" destino="$2" sha="$3" guardado="${TS_DESCARGAS:+$TS_DESCARGAS/$3}"
+    if [[ -n "$guardado" ]] && echo "$sha  $guardado" | sha256sum -c --status - 2>/dev/null; then
+        cp "$guardado" "$destino"
+        return
     fi
     curl -fsSL --retry 3 "$url" -o "$destino" || return 1
-    echo "$sha  $destino" | sha256sum -c --quiet - || return 1
-    if [[ -n "$guardado" ]]; then mkdir -p "$TS_DESCARGAS"; cp "$destino" "$guardado"; fi
+    echo "$sha  $destino" | sha256sum -c --quiet - || return 2
+    # Es solo una caché: si no cabe, da igual.
+    if [[ -n "$guardado" ]]; then mkdir -p "$TS_DESCARGAS" && cp "$destino" "$guardado" || rm -f "$guardado"; fi
+}
+
+# Lo mismo, pero sin el archivo no se sigue.
+descargar() {
+    local r=0
+    descargar_opcional "$@" || r=$?
+    [[ $r -ne 2 ]] || fallo "El archivo descargado no es el esperado: $1"
+    [[ $r -eq 0 ]] || fallo "No se pudo descargar $1"
+}
+
+# Al actualizar no se baja otra vez lo que ya está instalado y entero: es más
+# rápido y se puede volver a la versión anterior sin internet.
+# datos/descargado/<nombre>: el sha de lo que se bajó y los de lo que instaló.
+ya_descargado() {
+    local apunte="$DATOS/descargado/$1"
+    [[ $ACTUALIZAR == 1 && -f "$apunte" && "$(head -n 1 "$apunte")" == "$2" ]] || return 1
+    tail -n +2 "$apunte" | sha256sum -c --status - 2>/dev/null || return 1
+    apuntar "$apunte"
+}
+apuntar_descarga() {
+    local apunte="$DATOS/descargado/$1" sha="$2"
+    shift 2
+    mkdir -p "$DATOS/descargado"
+    { echo "$sha"; sha256sum "$@"; } > "$apunte"
+    apuntar "$apunte"
 }
 
 # ── Pasos ──────────────────────────────────────────────────────────────
@@ -239,12 +255,13 @@ paso_paquetes() {
     source "$DIR/plataformas/distro/$DISTRO.sh"
     local paquetes
     if con_terminal; then
+        # openssh: ts-actualizar comprueba con ssh-keygen la firma de cada versión.
         paquetes=("$TERMINAL" fish fastfetch glow python-textual git unzip xz pw-play
-                  desktop-file-utils libnotify fd ripgrep wl-clipboard)
+                  desktop-file-utils libnotify fd ripgrep wl-clipboard openssh)
     else
         # Solo la app de escritorio: sin terminal ni sus programas (python3 ya
         # lo pide paso_comprobar).
-        paquetes=(desktop-file-utils libnotify)
+        paquetes=(desktop-file-utils libnotify openssh)
     fi
     if [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]]; then
         paquetes+=(kdialog)
@@ -377,10 +394,17 @@ paso_binarios() {
     con_terminal || return 0
     paso "Instalando zellij, starship, yazi y mado"
     mkdir -p "$OPT" "$DATOS"
-    local tmp entrada nombre url sha rutas archivo r
+    local tmp entrada nombre url sha rutas archivo r puestos
     tmp="$(mktemp -d)"
     for entrada in "${BINARIOS[@]}"; do
         IFS='|' read -r nombre url sha rutas <<< "$entrada"
+        puestos=()
+        for r in $rutas; do puestos+=("$OPT/${r##*/}"); done
+        if ya_descargado "$nombre" "$sha"; then
+            for r in "${puestos[@]}"; do apuntar "$r"; done
+            ok "$nombre (ya estaba)"
+            continue
+        fi
         archivo="$tmp/${url##*/}"
         descargar "$url" "$archivo" "$sha"
         mkdir -p "$tmp/$nombre"
@@ -393,12 +417,16 @@ paso_binarios() {
             install -m 755 "$tmp/$nombre/$r" "$OPT/"
             apuntar "$OPT/${r##*/}"
         done
+        apuntar_descarga "$nombre" "$sha" "${puestos[@]}"
         ok "$nombre"
     done
     rm -rf "$tmp"
 
     # Barra inferior de Zellij en español.
-    descargar "$ZJSTATUS_URL" "$DATOS/zjstatus.wasm" "$ZJSTATUS_SHA"
+    if ! ya_descargado zjstatus "$ZJSTATUS_SHA"; then
+        descargar "$ZJSTATUS_URL" "$DATOS/zjstatus.wasm" "$ZJSTATUS_SHA"
+        apuntar_descarga zjstatus "$ZJSTATUS_SHA" "$DATOS/zjstatus.wasm"
+    fi
     apuntar "$DATOS/zjstatus.wasm"
     ok "zjstatus (barra en español)"
 }
@@ -408,13 +436,18 @@ paso_fuentes() {
     paso "Instalando las fuentes"
     local destino="$HOME/.local/share/fonts/termstudy" tmp
     local nf="https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1"
+    local blex=3d226683be9fc35f98683837568497f300307bc9b7aefc1617a368f190ef963a
+    local sym=01172f37db8543edb102e5cb5c64101c9f4686630804d49b419aa07b23a69996
+    if ya_descargado fuentes "$blex $sym"; then
+        apuntar "$destino"
+        ok "BlexMono y Symbols Nerd Font (ya estaban)"
+        return 0
+    fi
     tmp="$(mktemp -d)"
     mkdir -p "$destino"
 
-    descargar "$nf/IBMPlexMono.tar.xz" "$tmp/blex.tar.xz" \
-        3d226683be9fc35f98683837568497f300307bc9b7aefc1617a368f190ef963a
-    descargar "$nf/NerdFontsSymbolsOnly.tar.xz" "$tmp/sym.tar.xz" \
-        01172f37db8543edb102e5cb5c64101c9f4686630804d49b419aa07b23a69996
+    descargar "$nf/IBMPlexMono.tar.xz" "$tmp/blex.tar.xz" "$blex"
+    descargar "$nf/NerdFontsSymbolsOnly.tar.xz" "$tmp/sym.tar.xz" "$sym"
 
     mkdir -p "$tmp/blex" "$tmp/sym"
     tar -xJf "$tmp/blex.tar.xz" -C "$tmp/blex"
@@ -423,6 +456,7 @@ paso_fuentes() {
     cp "$tmp/sym/SymbolsNerdFontMono-Regular.ttf" "$destino/"
     fc-cache -f "$destino" >/dev/null
     apuntar "$destino"
+    apuntar_descarga fuentes "$blex $sym" "$destino"/*.ttf
     rm -rf "$tmp"
     ok "BlexMono y Symbols Nerd Font"
 }
@@ -931,15 +965,74 @@ limpiar_obsoletos() {
 
 # ── Perfil ─────────────────────────────────────────────────────────────
 
+# Sin --perfil: qué perfil toca (deja PERFIL). Si había uno a medida y no queda
+# ni su carpeta ni la copia, se para: instalar el neutro sería perderlo.
+elegir_perfil() {
+    local origen
+    # Un corte justo al cambiar la copia (guardar_perfil): si ya se apartó la
+    # vieja, la nueva está entera.
+    if [[ ! -e "$PERFIL_COPIA" && -e "$DATOS/.perfil-instalado.vieja" ]]; then
+        if [[ -e "$DATOS/.perfil-instalado.nueva" ]]; then
+            mv "$DATOS/.perfil-instalado.nueva" "$PERFIL_COPIA"
+        else
+            mv "$DATOS/.perfil-instalado.vieja" "$PERFIL_COPIA"
+        fi
+    fi
+    origen="$(cat "$DATOS/perfil-origen" 2>/dev/null || true)"
+    if [[ $ACTUALIZAR == 1 && -f "$PERFIL_COPIA/perfil.toml" ]]; then
+        PERFIL="$PERFIL_COPIA"
+    elif [[ -n "$origen" && -f "$origen/perfil.toml" ]]; then
+        PERFIL="$origen"
+    elif [[ -f "$DIR/perfil/perfil.toml" ]]; then
+        PERFIL="$DIR/perfil"
+    elif [[ -f "$PERFIL_COPIA/perfil.toml" ]]; then
+        PERFIL="$PERFIL_COPIA"
+    elif [[ -n "$origen" && "$origen" != */perfiles/inicial ]]; then
+        fallo "No encuentro tu perfil: estaba en $origen y ya no está. No he cambiado nada.
+   Si lo tienes en otra carpeta: bash install.sh --perfil <carpeta>
+   Para empezar con el neutro:   bash install.sh --perfil \"$DIR/perfiles/inicial\""
+    else
+        PERFIL="$DIR/perfiles/inicial"
+    fi
+    # El neutro es de la base: siempre el de esta versión, no el de la anterior.
+    if [[ "$origen" == */perfiles/inicial && ( "$PERFIL" == "$origen" || "$PERFIL" == "$PERFIL_COPIA" ) ]]; then
+        PERFIL="$DIR/perfiles/inicial"
+    elif [[ $ACTUALIZAR == 0 && "$PERFIL" == "$PERFIL_COPIA" ]]; then
+        aviso "La carpeta de tu perfil ya no está ($origen): uso la copia que guardé al instalarlo"
+    fi
+}
+
+# Solo al acabar bien: apunta de dónde salió el perfil y guarda una copia, por
+# si su carpeta desaparece (un paquete descargado que se borra). Si no puede
+# copiarlo, aparta la copia que había: es de otro perfil y engañaría.
+guardar_perfil() {
+    # La copia no es el origen: si la carpeta de verdad vuelve, se usa esa.
+    [[ "$PERFIL" -ef "$PERFIL_COPIA" ]] && return 0
+    local nueva="$DATOS/.perfil-instalado.nueva" vieja="$DATOS/.perfil-instalado.vieja" bien=0
+    rm -rf "$nueva" "$vieja" || true
+    if mkdir -p "$nueva" \
+        && tar -C "$PERFIL" --exclude=./.git --exclude=__pycache__ -cf - . | tar -C "$nueva" -xf - \
+        && chmod -R u+rwX "$nueva"; then bien=1; fi
+    if [[ -e "$PERFIL_COPIA" ]]; then
+        if [[ $bien == 1 ]]; then
+            mv "$PERFIL_COPIA" "$vieja"
+        else
+            mkdir -p "$BACKUP" && mv "$PERFIL_COPIA" "$BACKUP/perfil-instalado"
+        fi
+    fi
+    printf '%s\n' "$PERFIL" > "$DATOS/perfil-origen"
+    if [[ $bien == 1 ]]; then
+        mv "$nueva" "$PERFIL_COPIA"
+    else
+        aviso "No he podido guardar una copia de tu perfil: no borres $PERFIL"
+    fi
+    rm -rf "$nueva" "$vieja" || true
+}
+
 # Elige el perfil y monta el escenario: la base con el perfil encima y los
 # marcadores sustituidos (tools/perfil.py). Deja las variables P_* del perfil.
 preparar_perfil() {
-    local guardado="$DATOS/perfil-origen"
-    if [[ -z "$PERFIL" && -f "$guardado" && -d "$(cat "$guardado")" ]]; then
-        PERFIL="$(cat "$guardado")"
-    fi
-    if [[ -z "$PERFIL" && -f "$DIR/perfil/perfil.toml" ]]; then PERFIL="$DIR/perfil"; fi
-    [[ -n "$PERFIL" ]] || PERFIL="$DIR/perfiles/inicial"
+    [[ -n "$PERFIL" ]] || elegir_perfil
     [[ -f "$PERFIL/perfil.toml" ]] || fallo "No encuentro el perfil: falta $PERFIL/perfil.toml"
     PERFIL="$(cd "$PERFIL" && pwd)"
     paso "Preparando el perfil"
@@ -954,7 +1047,6 @@ preparar_perfil() {
     # shellcheck source=/dev/null
     source "$SRC/perfil.env"
     mkdir -p "$DATOS"
-    printf '%s\n' "$PERFIL" > "$guardado"
     ok "perfil «$P_PERFIL_NOMBRE» ($PERFIL)"
     if [[ "$anterior" == inicial && "$P_PERFIL_NOMBRE" != inicial ]]; then ESTRENAR=1; fi
     [[ $ESTRENAR == 1 ]] && estrenar
@@ -980,11 +1072,22 @@ estrenar() {
 PASOS=(comprobar paquetes python binarios fuentes migrar configs base claude claude_config mod mod_app lanzador)
 
 main() {
+    # Una instalación a la vez (ts-actualizar ya tiene el candado cuando lanza
+    # esto). Con -o, los programas que se abran no se lo quedan.
+    if [[ " $* " != *" --actualizar "* && -z "${TS_CANDADO:-}" ]] && command -v flock >/dev/null; then
+        local r=0
+        mkdir -p "$DATOS"
+        TS_CANDADO=1 flock -w 3 -o -E 75 "$DATOS/actualizar.lock" bash "$DIR/install.sh" "$@" || r=$?
+        [[ $r -ne 75 ]] || fallo "TermStudy ya se está instalando o actualizando: espera a que acabe y repite."
+        exit "$r"
+    fi
+    unset TS_CANDADO
     local solo=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --prueba) PRUEBA=1 ;;
             --estrenar) ESTRENAR=1 ;;
+            --actualizar) ACTUALIZAR=1 ;;
             --perfil) PERFIL="${2:?falta la carpeta del perfil}"; shift ;;
             --terminal) TERMINAL="${2:?falta el terminal}"; shift ;;
             --superficie) SUPERFICIE="${2:?falta la superficie}"; shift ;;
@@ -1009,11 +1112,20 @@ main() {
     else
         printf '%s🌱 Instalando TermStudy %s%s\n' "$c_paso" "$VERSION" "$c_0"
         local p
-        for p in "${PASOS[@]}"; do "paso_$p"; done
+        for p in "${PASOS[@]}"; do
+            # Desde binarios se cambian cosas: si otra versión se corta aquí,
+            # ts-actualizar tiene que saber que esto es una mezcla.
+            if [[ "$p" == binarios && $ACTUALIZAR == 0 && -s "$DATOS/version" && "$(cat "$DATOS/version")" != "$VERSION" ]]; then
+                echo "a mano" > "$DATOS/actualizacion-a-medias"
+            fi
+            "paso_$p"
+        done
+        guardar_perfil
         limpiar_obsoletos
         # Solo cuando todo ha ido bien: si algo falla a medias, la siguiente
         # vez se parte de la superficie anterior (y se quita lo que sobre).
         echo "$SUPERFICIE" > "$DATOS/superficie"
+        rm -f "$DATOS/actualizacion-a-medias"   # si ts-actualizar se quedó a mitad, ya está arreglado
         printf '\n%s%s ¡Listo! Abre «%s» desde el icono de la barra de tareas.%s\n' "$c_paso" "$P_ESTUDIO_EMOJI" "$P_ESTUDIO_PRODUCTO" "$c_0"
         if con_terminal; then
             printf '   La primera vez, Claude te pedirá iniciar sesión: lee «%s» en ~/Estudio.\n' "${P_ESTUDIO_GUIA%.md}"

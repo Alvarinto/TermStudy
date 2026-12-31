@@ -11,6 +11,7 @@ distro_nombre_paquete() {
         pw-play) echo pipewire-utils ;;
         fd) echo fd-find ;;
         poppler) echo poppler-utils ;;
+        openssh) echo openssh-clients ;;
         rio) echo - ;;
         *) echo "$1" ;;
     esac

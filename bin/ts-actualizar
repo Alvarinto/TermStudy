@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""Actualiza el Estudio a la última versión publicada en GitHub.
+
+  ts-actualizar mirar [--ahora]   ¿hay versión nueva? Como mucho una vez al día
+                                  y sin decir nada si no hay red; con --ahora,
+                                  siempre. No envía nada de la persona.
+  ts-actualizar estado            en JSON: versión instalada, la nueva si la
+                                  hay y cómo va (o cómo acabó) la actualización
+  ts-actualizar instalar [--reiniciar] [--aqui]
+                                  la instala; con --reiniciar, reabre el Estudio
+                                  cuando ningún Claude esté trabajando. Va fuera
+                                  de la sesión de Zellij, salvo con --aqui.
+  ts-actualizar saltar VERSIÓN    no avisar más de esa versión
+  ts-actualizar volver [--aqui]   reinstala la versión anterior
+  ts-actualizar canal [estable|beta]   qué versiones se ofrecen («beta»:
+                                  también las que GitHub marca como pre-release)
+
+Cada versión trae termstudy-<versión>.zip y su firma (.zip.sig). Solo se
+instala lo firmado con la clave de lib/firmantes: así, ni una descarga rota ni
+alguien que entre en la cuenta de GitHub pueden colar otra cosa. Si el
+instalador falla, se vuelve a la versión anterior, que está en $TS/anterior: su
+base y lo que tenía instalado que no sale de ella (programas descargados,
+fuentes y ajustes de Claude). Así se puede volver sin internet.
+
+En datos/: novedad.json (lo que se vio en GitHub), actualizacion.json (cómo va),
+actualizacion-a-medias (existe desde que empieza el instalador hasta que uno
+acaba bien), version-saltada, canal, y actualizar con «no» para que no mire
+sola. El registro de la instalación queda en cache/actualizar.log.
+"""
+
+import contextlib
+import http.client
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+import zlib
+from pathlib import Path
+
+HOME = Path.home()
+TS = Path(os.environ.get("TERMSTUDY") or HOME / ".local/share/termstudy")
+DATOS, CACHE = TS / "datos", TS / "cache"
+BASE, ANTERIOR = TS / "base", TS / "anterior"
+PERFIL = DATOS / "perfil-instalado"
+FUENTES = HOME / ".local/share/fonts/termstudy"
+AJUSTES = TS / "claude/settings.json"
+FIRMANTES = TS / "lib/firmantes"
+NOVEDAD, MARCHA = DATOS / "novedad.json", DATOS / "actualizacion.json"
+A_MEDIAS = DATOS / "actualizacion-a-medias"
+REGISTRO = CACHE / "actualizar.log"
+
+REPO = "Alvarinto/TermStudy"
+# Para las pruebas, con un servidor local: la firma se comprueba igual.
+API = os.environ.get("TS_ACTUALIZAR_API") or f"https://api.github.com/repos/{REPO}/releases"
+DESCARGAS = os.environ.get("TS_ACTUALIZAR_API") or f"https://github.com/{REPO}/releases/download/"
+
+DIA, HORA = 86_400, 3_600
+MAX_ZIP, MAX_EXTRAIDO = 100 * 1024**2, 500 * 1024**2
+ESPACIO_LIBRE, ESPACIO_TEMPORAL = 1024**3, 300 * 1024**2
+ESPERA_INSTALADOR = HORA
+ESPERA_CLAUDE = 15 * 60
+
+
+class Fallo(Exception):
+    """Algo que se le cuenta a la persona tal cual."""
+
+
+# ── Utilidades ──────────────────────────────────────────────────────────
+
+def leer(ruta: Path) -> str:
+    try:
+        return ruta.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def leer_json(ruta: Path) -> dict:
+    try:
+        datos = json.loads(leer(ruta) or "{}")
+    except ValueError:
+        return {}
+    return datos if isinstance(datos, dict) else {}
+
+
+def escribir(ruta: Path, texto: str) -> None:
+    """Entero o nada, también si se va la luz: el Gestor lo lee cada poco."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ruta.with_name(f".{ruta.name}.{os.getpid()}")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(texto)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, ruta)
+
+
+def partes(version: str) -> tuple[int, ...]:
+    """«0.6.0» → (0, 6, 0); lo que no sea una versión, ()."""
+    return tuple(map(int, version.split("."))) if re.fullmatch(r"\d+\.\d+\.\d+", version) else ()
+
+
+def version_de(base: Path) -> str:
+    m = re.search(r'^VERSION="([^"]+)"', leer(base / "install.sh"), re.M)
+    return m.group(1) if m else ""
+
+
+def instalada() -> str:
+    return leer(DATOS / "version")
+
+
+def canal() -> str:
+    return "beta" if leer(DATOS / "canal") == "beta" else "estable"
+
+
+def mezclada() -> bool:
+    """¿Quedó una instalación a medias, de aquí o hecha a mano?"""
+    base, version = version_de(BASE), instalada()
+    return A_MEDIAS.exists() or bool(base and version and base != version)
+
+
+def marcar(fase: str, version: str = "", mensaje: str = "") -> None:
+    escribir(MARCHA, json.dumps({"fase": fase, "version": version, "mensaje": mensaje,
+                                 "cuando": int(time.time())}, ensure_ascii=False))
+
+
+@contextlib.contextmanager
+def candado():
+    """Solo una actualización a la vez; si el proceso muere, se suelta solo."""
+    import fcntl
+    DATOS.mkdir(parents=True, exist_ok=True)
+    with open(DATOS / "actualizar.lock", "w", encoding="utf-8") as f:
+        for _ in range(20):   # «estado» lo mira un instante: no es otra actualización
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise Fallo("Ya hay una actualización en marcha.")
+        # Si a ts-actualizar lo mataron, su instalador puede seguir solo.
+        if instalador_suelto():
+            raise Fallo("Todavía se está instalando la última actualización: espera un par de minutos.")
+        yield
+
+
+def instalador_suelto() -> bool:
+    pid = leer(A_MEDIAS)
+    try:
+        return pid.isdigit() and b"--actualizar" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+
+
+def en_marcha() -> bool:
+    if os.name == "nt" or not (DATOS / "actualizar.lock").exists():
+        return False
+    if instalador_suelto():
+        return True
+    import fcntl
+    with open(DATOS / "actualizar.lock", encoding="utf-8") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
+# ── Mirar en GitHub ─────────────────────────────────────────────────────
+
+def abrir(url: str, espera: int):
+    # Sin nada que identifique a la persona ni a su equipo.
+    pedido = urllib.request.Request(url, headers={"User-Agent": "TermStudy"})
+    return urllib.request.urlopen(pedido, timeout=espera)
+
+
+def elegir(versiones: list, con_beta: bool) -> dict | None:
+    """La versión más alta que se puede ofrecer: publicada, del canal y con su
+    zip y su firma (las de otras cosas, como tdf-0.5.0, no cuentan)."""
+    mejor = None
+    for v in versiones:
+        numero = str(v.get("tag_name", "")).removeprefix("v")
+        if not partes(numero) or v.get("draft") or (v.get("prerelease") and not con_beta):
+            continue
+        archivos = {a.get("name"): str(a.get("browser_download_url", "")) for a in v.get("assets", [])}
+        zip_url = archivos.get(f"termstudy-{numero}.zip", "")
+        firma = archivos.get(f"termstudy-{numero}.zip.sig", "")
+        if not (zip_url.startswith(DESCARGAS) and firma.startswith(DESCARGAS)):
+            continue
+        if mejor is None or partes(numero) > partes(mejor["version"]):
+            notas = "".join(c for c in str(v.get("body") or "") if c == "\n" or c.isprintable())
+            mejor = {"version": numero, "beta": bool(v.get("prerelease")),
+                     "notas": notas[:4000], "zip": zip_url, "firma": firma}
+    return mejor
+
+
+def mirar(ahora: bool = False) -> None:
+    antes, momento = leer_json(NOVEDAD), int(time.time())
+
+    def hace_menos(clave: str, tope: int) -> bool:
+        return 0 <= momento - int(antes.get(clave) or 0) < tope
+
+    if not ahora:
+        if leer(DATOS / "actualizar") == "no":
+            return
+        if antes.get("canal") == canal() and hace_menos("mirado", DIA):
+            return
+        if hace_menos("intentado", HORA):
+            return
+    try:
+        with abrir(f"{API}?per_page=30", 10) as r:
+            versiones = json.loads(r.read(10 * 1024**2))
+        if not isinstance(versiones, list):
+            raise ValueError("respuesta inesperada")
+        nueva = elegir(versiones, canal() == "beta")
+    except (OSError, http.client.HTTPException, ValueError, AttributeError, TypeError) as e:
+        escribir(NOVEDAD, json.dumps({**antes, "intentado": momento}, ensure_ascii=False))
+        if ahora:
+            raise Fallo("No he podido mirar si hay versión nueva: comprueba que tienes internet "
+                        "y prueba dentro de un rato.") from e
+        return
+    escribir(NOVEDAD, json.dumps({"mirado": momento, "canal": canal(), "nueva": nueva},
+                                 ensure_ascii=False))
+
+
+def pendiente(con_saltada: bool = False) -> dict | None:
+    """La versión vista en GitHub, si es más nueva que la instalada."""
+    visto = leer_json(NOVEDAD)
+    nueva = visto.get("nueva")
+    if not isinstance(nueva, dict) or (nueva.get("beta") and canal() != "beta"):
+        return None
+    numero = str(nueva.get("version", ""))
+    if partes(numero) <= partes(instalada()):
+        return None
+    if numero == leer(DATOS / "version-saltada") and not con_saltada:
+        return None
+    return nueva
+
+
+# ── Descargar y comprobar ───────────────────────────────────────────────
+
+def bajar(url: str, destino: Path, tope: int) -> None:
+    try:
+        with abrir(url, 60) as r, open(destino, "wb") as f:
+            esperado, hecho = r.headers.get("Content-Length"), 0
+            while trozo := r.read(1024**2):
+                hecho += len(trozo)
+                if hecho > tope:
+                    raise Fallo("La descarga es mucho más grande de lo normal: no la instalo.")
+                f.write(trozo)
+    except (OSError, http.client.HTTPException) as e:
+        raise Fallo("No he podido descargar la versión nueva: comprueba que tienes internet "
+                    "y prueba dentro de un rato.") from e
+    if esperado and hecho != int(esperado):
+        raise Fallo("La descarga se ha cortado a medias. Prueba otra vez.")
+
+
+def comprobar_firma(archivo: Path, firma: Path) -> None:
+    try:
+        with open(archivo, "rb") as f:
+            r = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(FIRMANTES), "-I", "termstudy",
+                                "-n", "termstudy", "-s", str(firma)],
+                               stdin=f, capture_output=True, check=False)
+    except FileNotFoundError:
+        raise Fallo("Falta el programa que comprueba la firma (ssh-keygen, del paquete openssh).") from None
+    if r.returncode != 0:
+        raise Fallo("La descarga no lleva la firma de TermStudy: no la instalo. Prueba más tarde y, "
+                    "si sigue igual, avisa a quien te lo instaló.")
+
+
+def extraer(archivo: Path, destino: Path) -> Path:
+    """Saca el zip en una carpeta nueva y devuelve la de TermStudy. Nada puede
+    salirse de ella: ni rutas raras ni enlaces."""
+    try:
+        with zipfile.ZipFile(archivo) as z:
+            miembros = z.infolist()
+            if sum(m.file_size for m in miembros) > MAX_EXTRAIDO:
+                raise Fallo("La versión nueva ocupa mucho más de lo normal: no la instalo.")
+            for m in miembros:
+                trozos = m.filename.rstrip("/").split("/")
+                modo = m.external_attr >> 16
+                if (re.search(r"[\\:\0]", m.filename) or any(t in ("", ".", "..") for t in trozos)
+                        or stat.S_ISLNK(modo)):
+                    raise Fallo("La versión nueva trae archivos con rutas raras: no la instalo.")
+                final = destino.joinpath(*trozos)
+                if m.is_dir():
+                    final.mkdir(parents=True, exist_ok=True)
+                    continue
+                final.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(m) as a, open(final, "xb") as b:
+                    shutil.copyfileobj(a, b)
+                final.chmod(0o755 if modo & 0o100 else 0o644)
+    except (zipfile.BadZipFile, EOFError, OSError, NotImplementedError, zlib.error) as e:
+        raise Fallo("No he podido abrir la versión nueva. Prueba otra vez.") from e
+    dentro = list(destino.iterdir())
+    if len(dentro) != 1 or not (dentro[0] / "install.sh").is_file():
+        raise Fallo("La versión nueva no tiene la forma esperada: no la instalo.")
+    return dentro[0]
+
+
+# ── Instalar ────────────────────────────────────────────────────────────
+
+def instalador(base: Path, descargas: Path) -> bool:
+    """Ejecuta el instalador de esa carpeta, sin terminal; ¿ha ido bien?"""
+    env = {**os.environ,
+           "TS_CONTRASENA_MOTIVO": "Para actualizar tu Estudio hay que instalar algunos programas en el ordenador"}
+    env.setdefault("TS_DESCARGAS", str(descargas))
+    orden = ["bash", str(base / "install.sh"), "--actualizar"]
+    if os.environ.get("TS_ACTUALIZAR_PRUEBA") == "1":
+        orden.append("--prueba")
+    escribir(A_MEDIAS, "empezando")   # desde aquí, si se corta, hay que repetir o volver
+    with open(REGISTRO, "ab") as log:
+        log.write(f"\n══ {time.strftime('%F %T')} · {version_de(base)} ══\n".encode())
+        log.flush()
+        # En su propio grupo, para cerrarlo con todo lo que abrió.
+        p = subprocess.Popen(orden, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                             env=env, cwd=HOME, start_new_session=True)
+        try:
+            escribir(A_MEDIAS, str(p.pid))
+            codigo = p.wait(timeout=ESPERA_INSTALADOR)
+        except BaseException as e:   # también Ctrl+C o que se cierre la sesión
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            if not isinstance(e, subprocess.TimeoutExpired):
+                raise
+            log.write("✗ ha tardado demasiado: cerrado\n".encode())
+            return False
+    if codigo != 0 or instalada() != version_de(base):
+        return False
+    os.sync()
+    A_MEDIAS.unlink(missing_ok=True)
+    return True
+
+
+def copiar(origen: Path, destino: Path) -> None:
+    """Copia lo que haya, sin dejar nunca un archivo a medias en su sitio."""
+    if origen.is_dir():
+        destino.mkdir(parents=True, exist_ok=True)
+        for f in origen.iterdir():
+            if f.is_file():   # las carpetas de opt/ (el Python del perfil) no se copian
+                copiar(f, destino / f.name)
+    elif origen.is_file():
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        tmp = destino.with_name(f".{destino.name}.nuevo")
+        shutil.copy2(origen, tmp)
+        os.replace(tmp, destino)
+
+
+# Lo instalado que no sale de la base (hay que descargarlo o es una mezcla):
+# nombre en anterior/instalado → dónde está de verdad.
+INSTALADO = {"opt": TS / "opt", "descargado": DATOS / "descargado", "fuentes": FUENTES,
+             "zjstatus.wasm": DATOS / "zjstatus.wasm", "settings.json": AJUSTES}
+
+
+def recuperar_anterior() -> None:
+    """Si se cortó justo al cambiar una copia por otra, vale la que había."""
+    vieja = TS / ".anterior.vieja"
+    if vieja.exists() and not ANTERIOR.exists():
+        vieja.rename(ANTERIOR)
+
+
+def guardar_anterior() -> None:
+    """Lo instalado ahora, en anterior/. Con una actualización a medias, $TS ya es
+    una mezcla: entonces vale la copia que había."""
+    recuperar_anterior()
+    if mezclada() and version_de(ANTERIOR / "base"):
+        return
+    if not (BASE / "install.sh").is_file():
+        raise Fallo("Falta la copia de TermStudy con la que se podría volver atrás: "
+                    "esta vez, instala la versión nueva a mano.")
+    nueva, vieja = TS / ".anterior.nueva", TS / ".anterior.vieja"
+    for resto in (nueva, vieja):
+        shutil.rmtree(resto, ignore_errors=True)
+    shutil.copytree(BASE, nueva / "base", symlinks=True)
+    for nombre, sitio in INSTALADO.items():
+        copiar(sitio, nueva / "instalado" / nombre)
+    os.sync()
+    if ANTERIOR.exists():
+        ANTERIOR.rename(vieja)
+    nueva.rename(ANTERIOR)
+    shutil.rmtree(vieja, ignore_errors=True)
+
+
+def reponer_anterior(descargas: Path) -> bool:
+    """Deja la versión de anterior/: primero lo que tenía instalado, para que su
+    instalador no tenga que descargarlo, y después ella."""
+    try:
+        escribir(A_MEDIAS, "volviendo")
+        elegido = {k: v for k, v in leer_json(AJUSTES).items() if k in ("model", "effortLevel")}
+        if AJUSTES.is_file():
+            copiar(AJUSTES, TS / "copias" / time.strftime("%Y%m%d-%H%M%S-volver") / "settings.json")
+        solo_app = leer(DATOS / "superficie") == "app"   # ahí no van los programas de la terminal
+        for nombre, sitio in INSTALADO.items():
+            if nombre == "settings.json" or not solo_app:
+                copiar(ANTERIOR / "instalado" / nombre, sitio)
+        # Lo que la persona elige en el Gestor no se deshace.
+        ajustes = leer_json(AJUSTES)
+        if ajustes and elegido:
+            escribir(AJUSTES, json.dumps({**ajustes, **elegido}, ensure_ascii=False, indent=2) + "\n")
+        return instalador(ANTERIOR / "base", descargas)
+    except OSError:
+        return False
+
+
+def comprobar_perfil(base: Path) -> None:
+    """¿Vale el perfil instalado con esa versión? Mejor saberlo antes de tocar nada."""
+    herramienta = base / "tools/perfil.py"
+    if Path(leer(DATOS / "perfil-origen")).parts[-2:] == ("perfiles", "inicial"):
+        return   # el neutro es de la base: se instala el de esa versión
+    if not (PERFIL / "perfil.toml").is_file() or not herramienta.is_file():
+        return
+    r = subprocess.run([sys.executable, str(herramienta), "comprobar", str(PERFIL)],
+                       capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise Fallo(f"Tu perfil no encaja con la versión {version_de(base)}, así que no he cambiado nada. "
+                    f"Enséñale esto a quien te ayude: {(r.stderr or r.stdout).strip()[-600:]}")
+
+
+@contextlib.contextmanager
+def taller():
+    """Carpeta temporal de esta actualización (y fuera las de otra que se cortó)."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    for resto in CACHE.glob("actualizar-*/"):
+        shutil.rmtree(resto, ignore_errors=True)
+    carpeta = Path(tempfile.mkdtemp(prefix="actualizar-", dir=CACHE))
+    try:
+        yield carpeta
+    finally:
+        shutil.rmtree(carpeta, ignore_errors=True)
+
+
+def actualizar() -> str:
+    """Descarga, comprueba e instala. Devuelve la versión instalada («» si ya
+    estaba al día)."""
+    version = ""
+    try:
+        marcar("mirando")
+        mirar(ahora=True)
+        nueva = pendiente(con_saltada=True)
+        if nueva is None:
+            if mezclada():   # la que se cortó ya no está publicada, o se hizo a mano
+                return volver(saltarla=False)
+            marcar("")
+            return ""
+        version = nueva["version"]
+        marcar("bajando", version)
+        if shutil.disk_usage(TS).free < ESPACIO_LIBRE:
+            raise Fallo("Queda muy poco sitio en el disco: libera al menos 1 GB y prueba otra vez.")
+        if shutil.disk_usage(tempfile.gettempdir()).free < ESPACIO_TEMPORAL:
+            raise Fallo("Queda muy poco sitio para archivos temporales: reinicia el ordenador y prueba otra vez.")
+        with taller() as carpeta:
+            archivo, firma = carpeta / "termstudy.zip", carpeta / "termstudy.zip.sig"
+            bajar(nueva["zip"], archivo, MAX_ZIP)
+            bajar(nueva["firma"], firma, 64 * 1024)
+            comprobar_firma(archivo, firma)
+            (carpeta / "nueva").mkdir()
+            base = extraer(archivo, carpeta / "nueva")
+            # La firma no dice qué versión es: que no cuelen una antigua como nueva.
+            if version_de(base) != version:
+                raise Fallo("La versión descargada no es la que se anunciaba: no la instalo.")
+            comprobar_perfil(base)
+            guardar_anterior()
+            marcar("instalando", version)
+            REGISTRO.unlink(missing_ok=True)
+            if not instalador(base, carpeta / "descargas"):
+                volver_atras(version, carpeta / "descargas")
+    except Fallo as e:
+        if leer_json(MARCHA).get("fase") not in ("fallida", "rota"):
+            marcar("fallida", version, str(e))
+        raise
+    except OSError as e:
+        marcar("fallida", version, f"No he podido actualizar: {e}")
+        raise Fallo(f"No he podido actualizar: {e}") from e
+    marcar("hecha", version)
+    return version
+
+
+def volver_atras(version: str, descargas: Path) -> None:
+    anterior = version_de(ANTERIOR / "base")
+    marcar("volviendo", version)
+    if reponer_anterior(descargas):
+        mensaje = (f"No se ha podido instalar la {version}, así que he dejado la {anterior}, "
+                   "la que tenías. Tus apuntes y tu progreso están igual.")
+        marcar("fallida", version, mensaje)
+    else:
+        mensaje = (f"No se ha podido instalar la {version} ni dejar del todo la {anterior}. Tus apuntes "
+                   "y tu progreso están igual. Ejecuta «ts-actualizar volver». Si no funciona, enseña "
+                   f"este archivo a quien te ayude: {REGISTRO}")
+        marcar("rota", version, mensaje)
+    raise Fallo(mensaje)
+
+
+def volver(saltarla: bool = True) -> str:
+    recuperar_anterior()
+    anterior, actual = version_de(ANTERIOR / "base"), instalada()
+    if not anterior and mezclada():
+        raise Fallo("La última instalación se quedó a medias y no hay copia de la anterior: "
+                    "repite la instalación como la hiciste.")
+    if not anterior or (anterior == actual and not mezclada()):
+        raise Fallo("No hay ninguna versión anterior a la que volver.")
+    comprobar_perfil(ANTERIOR / "base")
+    marcar("volviendo", anterior)
+    with taller() as carpeta:
+        bien = reponer_anterior(carpeta / "descargas")
+    if not bien:
+        mensaje = f"No he podido volver a la {anterior}. Lo que ha pasado está en {REGISTRO}"
+        marcar("rota", anterior, mensaje)
+        raise Fallo(mensaje)
+    if saltarla and partes(actual) > partes(anterior):
+        escribir(DATOS / "version-saltada", actual + "\n")   # que no la ofrezca otra vez
+    marcar("hecha", anterior)
+    return anterior
+
+
+# ── Reiniciar el Estudio ────────────────────────────────────────────────
+
+def zellij(*orden: str) -> str:
+    try:
+        r = subprocess.run([str(TS / "bin/zellij"), *orden], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
+def estudio_abierto() -> bool:
+    return any(re.match(r"estudio( |$)", s) and "EXITED" not in s
+               for s in zellij("list-sessions", "--no-formatting").splitlines())
+
+
+def reiniciar(version: str) -> None:
+    """Reabre el Estudio cuando ningún Claude esté a medias (⏳ en su pestaña)."""
+    if not estudio_abierto():
+        return
+    marcar("esperando", version, "Se reiniciará cuando Claude termine lo que está haciendo.")
+    limite = time.monotonic() + ESPERA_CLAUDE
+    while any(p.rstrip().endswith("⏳") for p in
+              zellij("--session", "estudio", "action", "query-tab-names").splitlines()):
+        if time.monotonic() > limite:
+            marcar("hecha", version, "Falta reiniciar el Estudio para estrenarla.")
+            return
+        time.sleep(3)
+    marcar("hecha", version)
+    subprocess.run([str(TS / "bin/ts-reiniciar")], check=False)
+
+
+# ── Órdenes ─────────────────────────────────────────────────────────────
+
+def fuera_de_la_sesion(*orden: str) -> None:
+    """Repite la orden fuera de Zellij: si se cierra la pestaña desde la que se
+    lanzó, un hijo suyo moriría a mitad de la instalación."""
+    if en_marcha():
+        raise Fallo("Ya hay una actualización en marcha.")
+    yo = [sys.executable, str(TS / "bin/ts-actualizar"), *orden, "--aqui"]
+    # La ventanita de la contraseña necesita saber en qué escritorio está.
+    pasar = [f"--setenv={v}={os.environ[v]}" for v in
+             ("HOME", "PATH", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP", "LANG",
+              "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE",
+              "TS_ACTUALIZAR_API", "TS_ACTUALIZAR_PRUEBA", "TS_DESCARGAS") if os.environ.get(v)]
+    try:
+        r = subprocess.run(["systemd-run", "--user", "--quiet", "--collect",
+                            f"--unit=ts-actualizar-{os.getpid()}", *pasar, *yo],
+                           stdin=subprocess.DEVNULL, capture_output=True, check=False)
+        lanzado = r.returncode == 0
+    except FileNotFoundError:
+        lanzado = False
+    if not lanzado:   # sin systemd: al menos, en su propia sesión
+        subprocess.Popen(yo, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, cwd=HOME, start_new_session=True)
+    print("En marcha: puedes seguir estudiando. Cómo va: ts-actualizar estado")
+
+
+def estado() -> dict:
+    ahora = en_marcha()   # antes de leer cómo va: si acaba entre medias, no parece cortada
+    marcha = leer_json(MARCHA)
+    fase = marcha.get("fase", "")
+    if not ahora:
+        # Se apagó el ordenador o se cerró la sesión. Antes de instalar no se
+        # había cambiado nada; después, hay que repetirla o volver.
+        if mezclada():
+            fase = "rota" if fase == "rota" else "a-medias"
+        elif fase in ("mirando", "bajando", "instalando", "volviendo", "esperando", "rota"):
+            fase = ""
+    nueva = pendiente()
+    return {"instalada": instalada(), "canal": canal(),
+            "nueva": {k: nueva.get(k) for k in ("version", "beta", "notas")} if nueva else None,
+            "fase": fase, "version": marcha.get("version", ""), "mensaje": marcha.get("mensaje", "")}
+
+
+def main() -> int:
+    orden, *resto = sys.argv[1:] or [""]
+    opciones = {a for a in resto if a.startswith("--")}
+    valores = [a for a in resto if not a.startswith("--")]
+    aqui = "--aqui" in opciones
+    if os.name == "nt" and orden in ("instalar", "volver"):
+        raise Fallo("En Windows todavía no se actualiza desde aquí: descarga la versión nueva "
+                    "y haz doble clic en «Instalar TermStudy.cmd».")
+    if orden == "mirar" and opciones <= {"--ahora"} and not valores:
+        mirar("--ahora" in opciones)
+        if nueva := pendiente():
+            print(f"Hay una versión nueva: {nueva['version']} (tienes la {instalada()}).")
+        elif "--ahora" in opciones:
+            print("Ya tienes la última versión.")
+    elif orden == "estado" and not resto:
+        print(json.dumps(estado(), ensure_ascii=False, indent=2))
+    elif orden == "instalar" and opciones <= {"--reiniciar", "--aqui"} and not valores:
+        if not aqui:
+            fuera_de_la_sesion(orden, *opciones)
+            return 0
+        with candado():
+            version = actualizar()
+            print(f"✓ Tu Estudio está en la versión {version}." if version else "Ya tienes la última versión.")
+            if version and "--reiniciar" in opciones:
+                reiniciar(version)
+    elif orden == "volver" and opciones <= {"--aqui"} and not valores:
+        if not aqui:
+            fuera_de_la_sesion(orden)
+            return 0
+        with candado():
+            print(f"✓ Has vuelto a la {volver()}. Falta reiniciar el Estudio: ts-reiniciar")
+    elif orden == "saltar" and len(valores) == 1 and partes(valores[0]) and not opciones:
+        escribir(DATOS / "version-saltada", valores[0] + "\n")
+    elif orden == "canal" and not opciones and (not valores or valores in (["estable"], ["beta"])):
+        if valores:
+            escribir(DATOS / "canal", valores[0] + "\n")
+        print(canal())
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+def cerrar(numero: int, _) -> None:
+    raise SystemExit(128 + numero)
+
+
+if __name__ == "__main__":
+    for s in ("SIGTERM", "SIGHUP"):   # para cerrar también el instalador
+        if hasattr(signal, s):
+            signal.signal(getattr(signal, s), cerrar)
+    try:
+        sys.exit(main())
+    except Fallo as e:
+        print(f"✗ {e}", file=sys.stderr)
+        sys.exit(1)
+    except OSError as e:
+        print(f"✗ No he podido: {e}", file=sys.stderr)
+        sys.exit(1)

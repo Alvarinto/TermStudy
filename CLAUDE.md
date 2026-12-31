@@ -369,7 +369,9 @@ vendor/                     tdf (no va en git: binario y fuente, AGPL)
 **Seguridad:** un perfil con capa `instalar/` ejecuta código al instalar; solo de quien te fíes, y revisado.
 
 - `install.sh` elige el perfil (`--perfil`, el de la última vez guardado en
-  `datos/perfil-origen`, `./perfil` de un fork o `perfiles/ejemplo`) y
+  `datos/perfil-origen`, `./perfil` de un fork, la copia del instalado en
+  `datos/perfil-instalado` o `perfiles/inicial`; si había uno a medida y no
+  queda ni la copia, se para) y
   `tools/perfil.py preparar` monta un **escenario** en un temporal: copia
   las capas de la base, pone encima los archivos del perfil (misma ruta =
   sustituye; `claude/settings.json` se fusiona), aplica `quitar.txt`,
@@ -521,6 +523,34 @@ no instala (restaurando el original del usuario si existía). Sube
 - el desinstalador guarda el progreso del Repaso en las copias.
 Si cambia la estructura de carpetas o el formato de datos, la versión
 nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
+
+### Actualizarse solo (`ts-actualizar`, Linux)
+
+- `mirar` (como mucho una vez al día) deja en `datos/novedad.json` la versión
+  más alta de GitHub que traiga `termstudy-X.Y.Z.zip` y su `.zip.sig`; las
+  pre-release, solo con `datos/canal` = `beta`. `estado` lo da en JSON, con la
+  fase de `datos/actualizacion.json` (`a-medias` si se cortó).
+- `instalar` se relanza con `systemd-run --user`, fuera de Zellij; comprueba la
+  firma (`ssh-keygen -Y verify` con `lib/firmantes`) y que la versión del zip
+  sea la anunciada, guarda la actual en `$TS/anterior` (`base/` y, en
+  `instalado/`, lo que no sale de ella: `opt/`, fuentes, zjstatus y
+  `claude/settings.json`) y ejecuta `install.sh --actualizar`. Si falla, repone
+  lo guardado e instala `anterior/base`, sin necesitar internet. `volver` hace
+  lo mismo a mano. Registro: `cache/actualizar.log`.
+- `datos/actualizacion-a-medias` existe desde que empieza un instalador hasta
+  que uno acaba bien (lleva su PID; `install.sh` a mano la pone al cambiar de
+  versión). Eso, o que la base y `datos/version` no coincidan, es lo que dice si
+  hay que repetir o volver (`mezclada`), y entonces `anterior/` no se toca. La
+  fase de `actualizacion.json` es solo para enseñarla.
+- `--actualizar` instala el perfil de `datos/perfil-instalado`, no el de su
+  carpeta, y no descarga lo que ya está entero (`datos/descargado/`). No quites
+  esa opción: la usa la versión que ya está instalada.
+- `install.sh` a mano toma el mismo candado (`datos/actualizar.lock`). El origen
+  y la copia del perfil se apuntan juntos y solo si la instalación acaba bien.
+- La clave privada nunca va en el repositorio ni en GitHub. Para cambiarla, la
+  pública nueva se añade a `lib/firmantes` en una versión firmada con la vieja.
+- Pruebas: `python3 -I tools/pruebas/actualizar.py` y, sobre un HOME ya
+  instalado con `--prueba`, `… --instalado <HOME>`.
 
 ## Probar cambios
 
