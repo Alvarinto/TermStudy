@@ -260,6 +260,9 @@ def elegir_perfil() -> Path:
     carpeta ni la copia, se para: instalar el neutro sería perderlo."""
     guardado, copia = DATOS / "perfil-origen", DATOS / "perfil-instalado"
     inicial = DIR / "perfiles" / "inicial"
+    vieja = DATOS / ".perfil-instalado.vieja"
+    if vieja.exists() and not copia.exists():   # un corte justo al cambiar la copia
+        vieja.rename(copia)
     origen = guardado.read_text(encoding="utf-8").strip() if guardado.is_file() else ""
     if origen and (Path(origen) / "perfil.toml").is_file():
         perfil = Path(origen)
@@ -274,7 +277,7 @@ def elegir_perfil() -> Path:
     else:
         perfil = inicial
     # El neutro es de la base: siempre el de esta versión, no el de la anterior.
-    if re.search(r'^nombre *= *"inicial"', (perfil / "perfil.toml").read_text(encoding="utf-8"), re.M):
+    if Path(origen).parts[-2:] == ("perfiles", "inicial") and perfil in (Path(origen), copia):
         perfil = inicial
     elif perfil == copia:
         aviso(f"La carpeta de tu perfil ya no está ({origen}): uso la copia que guardé al instalarlo")
@@ -282,22 +285,27 @@ def elegir_perfil() -> Path:
 
 
 def guardar_perfil(perfil: Path) -> None:
-    """Al acabar bien: copia del perfil instalado, por si su carpeta desaparece."""
+    """Solo al acabar bien: apunta de dónde salió el perfil y guarda una copia, por
+    si su carpeta desaparece. Si no puede copiarlo, aparta la copia que había: es
+    de otro perfil y engañaría."""
     copia = DATOS / "perfil-instalado"
-    if perfil == copia.resolve():
+    if perfil == copia.resolve():   # la copia no es el origen
         return
     nueva, vieja = DATOS / ".perfil-instalado.nueva", DATOS / ".perfil-instalado.vieja"
+    for resto in (nueva, vieja):
+        shutil.rmtree(resto, ignore_errors=True)
     try:
-        for resto in (nueva, vieja):
-            if resto.exists():
-                shutil.rmtree(resto)
         shutil.copytree(perfil, nueva, ignore=shutil.ignore_patterns(".git", "__pycache__"))
         if copia.exists():
             copia.rename(vieja)
         nueva.rename(copia)
-        shutil.rmtree(vieja, ignore_errors=True)
-    except OSError as e:
+    except (OSError, shutil.Error) as e:
         aviso(f"No he podido guardar una copia de tu perfil ({e}): no borres {perfil}")
+        if copia.exists():
+            BACKUP.mkdir(parents=True, exist_ok=True)
+            copia.rename(BACKUP / "perfil-instalado")
+    (DATOS / "perfil-origen").write_text(str(perfil) + "\n", encoding="utf-8")
+    shutil.rmtree(vieja, ignore_errors=True)
 
 
 def preparar_perfil() -> Path:
@@ -315,9 +323,6 @@ def preparar_perfil() -> Path:
         if (DATOS / "perfil.env").is_file() else ""
     P = leer_env(SRC / "perfil.env")
     DATOS.mkdir(parents=True, exist_ok=True)
-    # La copia no es el origen: si la carpeta de verdad vuelve, se usa esa.
-    if perfil != (DATOS / "perfil-instalado").resolve():
-        (DATOS / "perfil-origen").write_text(str(perfil) + "\n", encoding="utf-8")
     ok(f"perfil «{P['P_PERFIL_NOMBRE']}» ({perfil})")
     if anterior == "inicial" and P["P_PERFIL_NOMBRE"] != "inicial":
         ARGS.estrenar = True

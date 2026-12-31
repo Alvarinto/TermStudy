@@ -9,7 +9,7 @@ mayor solo sube cuando cambia el esquema del perfil (y entonces se migra solo).
 - **Actualizar sin volver a descargar nada a mano** (Linux): `ts-actualizar`
   mira una vez al día si hay versión nueva, sin enviar nada tuyo, y la instala
   cuando se lo pides. Solo acepta versiones firmadas y, si algo falla, deja la
-  que tenías.
+  que tenías, aunque te quedes sin internet. No descarga lo que no ha cambiado.
 - **Tu perfil, a salvo**: el instalador guarda una copia. Antes, si borrabas la
   carpeta desde la que lo instalaste, la siguiente instalación ponía el perfil
   neutro sin avisar. Ahora usa la copia y, si no la hay, se para y lo dice.

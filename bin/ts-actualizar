@@ -18,11 +18,14 @@
 Cada versión trae termstudy-<versión>.zip y su firma (.zip.sig). Solo se
 instala lo firmado con la clave de lib/firmantes: así, ni una descarga rota ni
 alguien que entre en la cuenta de GitHub pueden colar otra cosa. Si el
-instalador falla, se reinstala la versión anterior ($TS/base-anterior).
+instalador falla, se vuelve a la versión anterior, que está en $TS/anterior: su
+base y lo que tenía instalado que no sale de ella (programas descargados,
+fuentes y ajustes de Claude). Así se puede volver sin internet.
 
 En datos/: novedad.json (lo que se vio en GitHub), actualizacion.json (cómo va),
-version-saltada, canal, y actualizar con «no» para que no mire sola. El
-registro de la instalación queda en cache/actualizar.log.
+actualizacion-a-medias (existe desde que empieza el instalador hasta que uno
+acaba bien), version-saltada, canal, y actualizar con «no» para que no mire
+sola. El registro de la instalación queda en cache/actualizar.log.
 """
 
 import contextlib
@@ -39,14 +42,19 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 HOME = Path.home()
 TS = Path(os.environ.get("TERMSTUDY") or HOME / ".local/share/termstudy")
 DATOS, CACHE = TS / "datos", TS / "cache"
-BASE, ANTERIOR = TS / "base", TS / "base-anterior"
+BASE, ANTERIOR = TS / "base", TS / "anterior"
+PERFIL = DATOS / "perfil-instalado"
+FUENTES = HOME / ".local/share/fonts/termstudy"
+AJUSTES = TS / "claude/settings.json"
 FIRMANTES = TS / "lib/firmantes"
 NOVEDAD, MARCHA = DATOS / "novedad.json", DATOS / "actualizacion.json"
+A_MEDIAS = DATOS / "actualizacion-a-medias"
 REGISTRO = CACHE / "actualizar.log"
 
 REPO = "Alvarinto/TermStudy"
@@ -56,7 +64,7 @@ DESCARGAS = os.environ.get("TS_ACTUALIZAR_API") or f"https://github.com/{REPO}/r
 
 DIA, HORA = 86_400, 3_600
 MAX_ZIP, MAX_EXTRAIDO = 100 * 1024**2, 500 * 1024**2
-ESPACIO_LIBRE = 1024**3
+ESPACIO_LIBRE, ESPACIO_TEMPORAL = 1024**3, 300 * 1024**2
 ESPERA_INSTALADOR = HORA
 ESPERA_CLAUDE = 15 * 60
 
@@ -83,10 +91,13 @@ def leer_json(ruta: Path) -> dict:
 
 
 def escribir(ruta: Path, texto: str) -> None:
-    """Entero o nada: el Gestor lo lee cada pocos segundos."""
+    """Entero o nada, también si se va la luz: el Gestor lo lee cada poco."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
     tmp = ruta.with_name(f".{ruta.name}.{os.getpid()}")
-    tmp.write_text(texto, encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(texto)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, ruta)
 
 
@@ -127,12 +138,25 @@ def candado():
                 time.sleep(0.1)
         else:
             raise Fallo("Ya hay una actualización en marcha.")
+        # Si a ts-actualizar lo mataron, su instalador puede seguir solo.
+        if instalador_suelto():
+            raise Fallo("Todavía se está instalando la última actualización: espera un par de minutos.")
         yield
+
+
+def instalador_suelto() -> bool:
+    pid = leer(A_MEDIAS)
+    try:
+        return pid.isdigit() and b"--actualizar" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
 
 
 def en_marcha() -> bool:
     if os.name == "nt" or not (DATOS / "actualizar.lock").exists():
         return False
+    if instalador_suelto():
+        return True
     import fcntl
     with open(DATOS / "actualizar.lock", encoding="utf-8") as f:
         try:
@@ -266,7 +290,7 @@ def extraer(archivo: Path, destino: Path) -> Path:
                 with z.open(m) as a, open(final, "xb") as b:
                     shutil.copyfileobj(a, b)
                 final.chmod(0o755 if modo & 0o100 else 0o644)
-    except (zipfile.BadZipFile, EOFError, OSError, NotImplementedError) as e:
+    except (zipfile.BadZipFile, EOFError, OSError, NotImplementedError, zlib.error) as e:
         raise Fallo("No he podido abrir la versión nueva. Prueba otra vez.") from e
     dentro = list(destino.iterdir())
     if len(dentro) != 1 or not (dentro[0] / "install.sh").is_file():
@@ -280,44 +304,113 @@ def instalador(base: Path, descargas: Path) -> bool:
     """Ejecuta el instalador de esa carpeta, sin terminal; ¿ha ido bien?"""
     env = {**os.environ,
            "TS_CONTRASENA_MOTIVO": "Para actualizar tu Estudio hay que instalar algunos programas en el ordenador"}
-    # Lo que la versión nueva no cambia, si hay que volver, ya está descargado.
     env.setdefault("TS_DESCARGAS", str(descargas))
     orden = ["bash", str(base / "install.sh"), "--actualizar"]
     if os.environ.get("TS_ACTUALIZAR_PRUEBA") == "1":
         orden.append("--prueba")
+    escribir(A_MEDIAS, "empezando")   # desde aquí, si se corta, hay que repetir o volver
     with open(REGISTRO, "ab") as log:
         log.write(f"\n══ {time.strftime('%F %T')} · {version_de(base)} ══\n".encode())
         log.flush()
-        # En su propio grupo: si se pasa de tiempo, se cierra con todo lo que abrió.
+        # En su propio grupo, para cerrarlo con todo lo que abrió.
         p = subprocess.Popen(orden, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                              env=env, cwd=HOME, start_new_session=True)
         try:
+            escribir(A_MEDIAS, str(p.pid))
             codigo = p.wait(timeout=ESPERA_INSTALADOR)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
+        except BaseException as e:   # también Ctrl+C o que se cierre la sesión
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
             p.wait()
+            if not isinstance(e, subprocess.TimeoutExpired):
+                raise
             log.write("✗ ha tardado demasiado: cerrado\n".encode())
             return False
-    return codigo == 0 and instalada() == version_de(base)
+    if codigo != 0 or instalada() != version_de(base):
+        return False
+    os.sync()
+    A_MEDIAS.unlink(missing_ok=True)
+    return True
+
+
+def copiar(origen: Path, destino: Path) -> None:
+    """Copia lo que haya, sin dejar nunca un archivo a medias en su sitio."""
+    if origen.is_dir():
+        destino.mkdir(parents=True, exist_ok=True)
+        for f in origen.iterdir():
+            if f.is_file():   # las carpetas de opt/ (el Python del perfil) no se copian
+                copiar(f, destino / f.name)
+    elif origen.is_file():
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        tmp = destino.with_name(f".{destino.name}.nuevo")
+        shutil.copy2(origen, tmp)
+        os.replace(tmp, destino)
+
+
+# Lo instalado que no sale de la base (hay que descargarlo o es una mezcla):
+# nombre en anterior/instalado → dónde está de verdad.
+INSTALADO = {"opt": TS / "opt", "descargado": DATOS / "descargado", "fuentes": FUENTES,
+             "zjstatus.wasm": DATOS / "zjstatus.wasm", "settings.json": AJUSTES}
+
+
+def recuperar_anterior() -> None:
+    """Si se cortó justo al cambiar una copia por otra, vale la que había."""
+    vieja = TS / ".anterior.vieja"
+    if vieja.exists() and not ANTERIOR.exists():
+        vieja.rename(ANTERIOR)
 
 
 def guardar_anterior() -> None:
-    """La base instalada, en base-anterior. Si una actualización se cortó a
-    medias, $TS/base ya puede ser la nueva: entonces vale la copia que había."""
-    actual = instalada()
-    if version_de(BASE) != actual and version_de(ANTERIOR) == actual:
+    """Lo instalado ahora, en anterior/. Con una actualización a medias, $TS ya es
+    una mezcla: entonces vale la copia que había."""
+    recuperar_anterior()
+    if A_MEDIAS.exists() and version_de(ANTERIOR / "base"):
         return
     if not (BASE / "install.sh").is_file():
         raise Fallo("Falta la copia de TermStudy con la que se podría volver atrás: "
                     "esta vez, instala la versión nueva a mano.")
-    nueva, vieja = TS / ".base-anterior.nueva", TS / ".base-anterior.vieja"
+    nueva, vieja = TS / ".anterior.nueva", TS / ".anterior.vieja"
     for resto in (nueva, vieja):
         shutil.rmtree(resto, ignore_errors=True)
-    shutil.copytree(BASE, nueva, symlinks=True)
+    shutil.copytree(BASE, nueva / "base", symlinks=True)
+    for nombre, sitio in INSTALADO.items():
+        copiar(sitio, nueva / "instalado" / nombre)
+    os.sync()
     if ANTERIOR.exists():
         ANTERIOR.rename(vieja)
     nueva.rename(ANTERIOR)
     shutil.rmtree(vieja, ignore_errors=True)
+
+
+def reponer_anterior(descargas: Path) -> bool:
+    """Deja la versión de anterior/: primero lo que tenía instalado, para que su
+    instalador no tenga que descargarlo, y después ella."""
+    try:
+        escribir(A_MEDIAS, "volviendo")
+        elegido = {k: v for k, v in leer_json(AJUSTES).items() if k in ("model", "effortLevel")}
+        if AJUSTES.is_file():
+            copiar(AJUSTES, TS / "copias" / time.strftime("%Y%m%d-%H%M%S-volver") / "settings.json")
+        for nombre, sitio in INSTALADO.items():
+            copiar(ANTERIOR / "instalado" / nombre, sitio)
+        # Lo que la persona elige en el Gestor no se deshace.
+        ajustes = leer_json(AJUSTES)
+        if ajustes and elegido:
+            escribir(AJUSTES, json.dumps({**ajustes, **elegido}, ensure_ascii=False, indent=2) + "\n")
+        return instalador(ANTERIOR / "base", descargas)
+    except OSError:
+        return False
+
+
+def comprobar_perfil(base: Path) -> None:
+    """¿Vale el perfil instalado con esa versión? Mejor saberlo antes de tocar nada."""
+    herramienta = base / "tools/perfil.py"
+    if not (PERFIL / "perfil.toml").is_file() or not herramienta.is_file():
+        return
+    r = subprocess.run([sys.executable, str(herramienta), "comprobar", str(PERFIL)],
+                       capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise Fallo(f"Tu perfil no encaja con la versión {version_de(base)}, así que no he cambiado nada. "
+                    f"Enséñale esto a quien te ayude: {(r.stderr or r.stdout).strip()[-600:]}")
 
 
 @contextlib.contextmanager
@@ -342,12 +435,16 @@ def actualizar() -> str:
         mirar(ahora=True)
         nueva = pendiente(con_saltada=True)
         if nueva is None:
+            if A_MEDIAS.exists():   # la que se cortó ya no está publicada
+                return volver(saltarla=False)
             marcar("")
             return ""
         version = nueva["version"]
         marcar("bajando", version)
         if shutil.disk_usage(TS).free < ESPACIO_LIBRE:
             raise Fallo("Queda muy poco sitio en el disco: libera al menos 1 GB y prueba otra vez.")
+        if shutil.disk_usage(tempfile.gettempdir()).free < ESPACIO_TEMPORAL:
+            raise Fallo("Queda muy poco sitio para archivos temporales: reinicia el ordenador y prueba otra vez.")
         with taller() as carpeta:
             archivo, firma = carpeta / "termstudy.zip", carpeta / "termstudy.zip.sig"
             bajar(nueva["zip"], archivo, MAX_ZIP)
@@ -358,6 +455,7 @@ def actualizar() -> str:
             # La firma no dice qué versión es: que no cuelen una antigua como nueva.
             if version_de(base) != version:
                 raise Fallo("La versión descargada no es la que se anunciaba: no la instalo.")
+            comprobar_perfil(base)
             guardar_anterior()
             marcar("instalando", version)
             REGISTRO.unlink(missing_ok=True)
@@ -375,33 +473,34 @@ def actualizar() -> str:
 
 
 def volver_atras(version: str, descargas: Path) -> None:
-    anterior = version_de(ANTERIOR)
+    anterior = version_de(ANTERIOR / "base")
     marcar("volviendo", version)
-    if instalador(ANTERIOR, descargas):
+    if reponer_anterior(descargas):
         mensaje = (f"No se ha podido instalar la {version}, así que he dejado la {anterior}, "
                    "la que tenías. Tus apuntes y tu progreso están igual.")
         marcar("fallida", version, mensaje)
     else:
         mensaje = (f"No se ha podido instalar la {version} ni dejar del todo la {anterior}. Tus apuntes "
-                   "y tu progreso están igual. Comprueba que tienes internet y ejecuta "
-                   f"«ts-actualizar volver». Si no funciona, enseña este archivo a quien te ayude: {REGISTRO}")
+                   "y tu progreso están igual. Ejecuta «ts-actualizar volver». Si no funciona, enseña "
+                   f"este archivo a quien te ayude: {REGISTRO}")
         marcar("rota", version, mensaje)
     raise Fallo(mensaje)
 
 
-def volver() -> str:
-    anterior, actual = version_de(ANTERIOR), instalada()
-    a_medias = leer_json(MARCHA).get("fase") in ("instalando", "volviendo", "rota")
-    if not anterior or (anterior == actual and not a_medias):
+def volver(saltarla: bool = True) -> str:
+    recuperar_anterior()
+    anterior, actual = version_de(ANTERIOR / "base"), instalada()
+    if not anterior or (anterior == actual and not A_MEDIAS.exists()):
         raise Fallo("No hay ninguna versión anterior a la que volver.")
+    comprobar_perfil(ANTERIOR / "base")
     marcar("volviendo", anterior)
     with taller() as carpeta:
-        bien = instalador(ANTERIOR, carpeta / "descargas")
+        bien = reponer_anterior(carpeta / "descargas")
     if not bien:
         mensaje = f"No he podido volver a la {anterior}. Lo que ha pasado está en {REGISTRO}"
         marcar("rota", anterior, mensaje)
         raise Fallo(mensaje)
-    if partes(actual) > partes(anterior):
+    if saltarla and partes(actual) > partes(anterior):
         escribir(DATOS / "version-saltada", actual + "\n")   # que no la ofrezca otra vez
     marcar("hecha", anterior)
     return anterior
@@ -450,6 +549,7 @@ def fuera_de_la_sesion(*orden: str) -> None:
     # La ventanita de la contraseña necesita saber en qué escritorio está.
     pasar = [f"--setenv={v}={os.environ[v]}" for v in
              ("HOME", "PATH", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP", "LANG",
+              "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE",
               "TS_ACTUALIZAR_API", "TS_ACTUALIZAR_PRUEBA", "TS_DESCARGAS") if os.environ.get(v)]
     try:
         r = subprocess.run(["systemd-run", "--user", "--quiet", "--collect",
@@ -465,12 +565,16 @@ def fuera_de_la_sesion(*orden: str) -> None:
 
 
 def estado() -> dict:
+    ahora = en_marcha()   # antes de leer cómo va: si acaba entre medias, no parece cortada
     marcha = leer_json(MARCHA)
     fase = marcha.get("fase", "")
-    if fase in ("mirando", "bajando", "instalando", "volviendo", "esperando") and not en_marcha():
+    if not ahora:
         # Se apagó el ordenador o se cerró la sesión. Antes de instalar no se
         # había cambiado nada; después, hay que repetirla o volver.
-        fase = "a-medias" if fase in ("instalando", "volviendo") else ""
+        if A_MEDIAS.exists():
+            fase = "rota" if fase == "rota" else "a-medias"
+        elif fase in ("mirando", "bajando", "instalando", "volviendo", "esperando"):
+            fase = ""
     nueva = pendiente()
     return {"instalada": instalada(), "canal": canal(),
             "nueva": {k: nueva.get(k) for k in ("version", "beta", "notas")} if nueva else None,
@@ -499,7 +603,7 @@ def main() -> int:
             return 0
         with candado():
             version = actualizar()
-            print(f"✓ Estudio actualizado a la {version}." if version else "Ya tienes la última versión.")
+            print(f"✓ Tu Estudio está en la versión {version}." if version else "Ya tienes la última versión.")
             if version and "--reiniciar" in opciones:
                 reiniciar(version)
     elif orden == "volver" and opciones <= {"--aqui"} and not valores:
@@ -520,9 +624,19 @@ def main() -> int:
     return 0
 
 
+def cerrar(numero: int, _) -> None:
+    raise SystemExit(128 + numero)
+
+
 if __name__ == "__main__":
+    for s in ("SIGTERM", "SIGHUP"):   # para cerrar también el instalador
+        if hasattr(signal, s):
+            signal.signal(getattr(signal, s), cerrar)
     try:
         sys.exit(main())
     except Fallo as e:
         print(f"✗ {e}", file=sys.stderr)
+        sys.exit(1)
+    except OSError as e:
+        print(f"✗ No he podido: {e}", file=sys.stderr)
         sys.exit(1)

@@ -19,6 +19,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -120,11 +121,16 @@ class Estudio:
         self.home, self.ts = home, home / ".local/share/termstudy"
         self.datos = self.ts / "datos"
 
-    def orden(self, *args: str, api: str = API) -> subprocess.CompletedProcess:
+    def lanzar(self, *args: str, api: str = API, ruta: str = "") -> subprocess.Popen:
         env = {**os.environ, "HOME": str(self.home), "TS_ACTUALIZAR_API": api, "TS_ACTUALIZAR_PRUEBA": "1"}
         env.pop("TERMSTUDY", None)
-        return subprocess.run([sys.executable, str(self.ts / "bin/ts-actualizar"), *args],
-                              env=env, capture_output=True, text=True, check=False)
+        env["PATH"] = ruta + env["PATH"]
+        return subprocess.Popen([sys.executable, str(self.ts / "bin/ts-actualizar"), *args], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def orden(self, *args: str, **kw) -> subprocess.CompletedProcess:
+        p = self.lanzar(*args, **kw)
+        return subprocess.CompletedProcess(args, *(lambda s: (p.returncode, *s))(p.communicate()))
 
     def estado(self) -> dict:
         return json.loads(self.orden("estado").stdout)
@@ -214,7 +220,7 @@ def rapidas() -> None:
     r = e.orden("instalar", "--aqui")
     ver("instalar, y vale la saltada si se pide", r.returncode == 0 and e.version() == "2.0.0"
         and e.fase() == "hecha" and e.estado()["nueva"] is None, r)
-    ver("la anterior queda guardada", 'VERSION="1.0.0"' in (e.ts / "base-anterior/install.sh").read_text())
+    ver("la anterior queda guardada", 'VERSION="1.0.0"' in (e.ts / "anterior/base/install.sh").read_text())
     ver("no deja temporales", not list((e.ts / "cache").glob("actualizar-*")), list((e.ts / "cache").iterdir()))
     r = e.orden("volver", "--aqui")
     ver("volver a la anterior, y no la ofrece otra vez", r.returncode == 0 and e.version() == "1.0.0"
@@ -278,16 +284,77 @@ def rapidas() -> None:
     r = e.orden("volver", "--aqui")
     ver("y «volver» lo arregla después", r.returncode == 0 and e.version() == "1.0.0" and e.fase() == "hecha", r)
 
-    # Se apaga el ordenador justo después de cambiar la base.
     e = nuevo()
-    publicar("1.1.0", paquete("1.1.0"))
-    shutil.copytree(e.ts / "base", e.ts / "base-anterior")
-    (e.ts / "base/install.sh").write_text(GUION % ("1.1.0", ""))
-    (e.datos / "actualizacion.json").write_text('{"fase": "instalando", "version": "1.1.0"}')
+    (e.datos / "zjstatus.wasm").write_text("viejo")
+    ajustes = e.ts / "claude/settings.json"
+    ajustes.parent.mkdir()
+    ajustes.write_text('{"model": "sonnet", "hooks": ["viejo"]}')
+    publicar("1.1.0", paquete("1.1.0", """echo nuevo > "$TS/datos/zjstatus.wasm"
+echo '{"model": "opus", "hooks": ["viejo", "nuevo"]}' > "$TS/claude/settings.json"; false"""))
+    e.orden("instalar", "--aqui")
+    ver("al volver repone lo descargado y los ajustes de Claude, menos lo que eligió la persona",
+        (e.datos / "zjstatus.wasm").read_text() == "viejo"
+        and json.loads(ajustes.read_text()) == {"model": "opus", "hooks": ["viejo"]}, ajustes.read_text())
+
+    # Se apaga el ordenador justo después de cambiar la base.
+    def cortada() -> Estudio:
+        e = nuevo()
+        publicar("1.1.0", paquete("1.1.0"))
+        (e.ts / "anterior").mkdir()
+        shutil.copytree(e.ts / "base", e.ts / "anterior/base")
+        (e.ts / "base/install.sh").write_text(GUION % ("1.1.0", ""))
+        (e.datos / "actualizacion.json").write_text('{"fase": "instalando", "version": "1.1.0"}')
+        (e.datos / "actualizacion-a-medias").write_text("999999999")
+        return e
+
+    def se_arregla(nombre: str, e: Estudio, *args: str) -> None:
+        r = e.orden(*args, "--aqui")
+        ver(nombre, r.returncode == 0 and e.version() == "1.0.0" and e.estado()["fase"] == "hecha"
+            and 'VERSION="1.0.0"' in (e.ts / "base/install.sh").read_text(), (r, e.estado()))
+
+    e = cortada()
+    e.orden("instalar", "--aqui", api=sin_red)
+    ver("cortada y reintento sin red: sigue constando", e.estado()["fase"] == "a-medias", e.estado())
+    se_arregla("… y «volver» la arregla", e, "volver")
+    e = cortada()
+    GitHub.versiones.clear()
+    se_arregla("cortada y retirada de GitHub: «instalar» deja la anterior", e, "instalar")
+    e = cortada()   # el corte fue volviendo: la base ya es la 1.0.0
+    (e.ts / "base/install.sh").write_text(GUION % ("1.0.0", ""))
+    (e.datos / "version").write_text("1.1.0\n")
+    se_arregla("cortada mientras volvía: «instalar» termina de volver", e, "instalar")
+    e = cortada()
+    (e.ts / "anterior").rename(e.ts / ".anterior.vieja")
+    se_arregla("cortada al cambiar la copia de la anterior", e, "volver")
+
+    e = cortada()
     ver("una cortada se nota", e.estado()["fase"] == "a-medias", e.estado())
     r = e.orden("instalar", "--aqui")
     ver("repetirla no pierde la versión anterior", r.returncode == 0 and e.version() == "1.1.0"
-        and 'VERSION="1.0.0"' in (e.ts / "base-anterior/install.sh").read_text(), r)
+        and 'VERSION="1.0.0"' in (e.ts / "anterior/base/install.sh").read_text()
+        and not (e.datos / "actualizacion-a-medias").exists(), r)
+
+    # A ts-actualizar lo cierran o lo matan con el instalador en marcha.
+    def matar(como: signal.Signals) -> tuple[Estudio, int]:
+        e = nuevo()
+        publicar("1.1.0", paquete("1.1.0", "for i in {1..40}; do sleep 0.1; done"))
+        p = e.lanzar("instalar", "--aqui")
+        marca, limite = e.datos / "actualizacion-a-medias", time.monotonic() + 20
+        while time.monotonic() < limite and not (marca.exists() and marca.read_text().isdigit()):
+            time.sleep(0.05)
+        p.send_signal(como)
+        p.communicate()
+        return e, int(marca.read_text())
+
+    e, pid = matar(signal.SIGTERM)
+    ver("si lo cierran, cierra también el instalador", not Path(f"/proc/{pid}").exists()
+        and e.estado()["fase"] == "a-medias", e.estado())
+    se_arregla("… y se puede volver", e, "volver")
+    e, pid = matar(signal.SIGKILL)
+    r = e.orden("volver", "--aqui")
+    ver("si lo matan, no se cruza con el instalador que quedó", r.returncode == 1
+        and "Todavía se está instalando" in r.stderr and e.estado()["fase"] == "instalando", (r, e.estado()))
+    os.killpg(pid, signal.SIGKILL)
 
     e = nuevo()
     publicar("1.1.0", paquete("1.1.0", "sleep 1"))
@@ -306,8 +373,55 @@ def rapidas() -> None:
         fcntl.flock(f, fcntl.LOCK_EX)
         r = e.orden("instalar", "--aqui")
         r2 = e.orden("instalar")
+        r3 = subprocess.run(["bash", RAIZ / "install.sh", "--prueba"], env={**os.environ, "HOME": str(e.home)},
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
     ver("dos a la vez: la segunda no hace nada", r.returncode == r2.returncode == 1 and "Ya hay" in r.stderr
         and "Ya hay" in r2.stderr and e.version() == "1.0.0", (r, r2))
+    ver("y el instalador a mano también espera su turno", r3.returncode == 1
+        and "ya se está instalando" in r3.stderr, r3)
+    funciones()
+
+
+def funciones() -> None:
+    """Funciones sueltas de install.sh, sin instalar nada."""
+    def bash(home: Path, guion: str) -> subprocess.CompletedProcess:
+        carga = (f'eval "$(sed -e \'s|^main "$@"$||\' -e \'s|^DIR=.*|DIR={RAIZ}|\' {RAIZ}/install.sh)"\n')
+        return subprocess.run(["bash", "-c", carga + 'mkdir -p "$DATOS"\n' + guion],
+                              env={**os.environ, "HOME": str(home)}, capture_output=True, text=True, check=False)
+
+    def perfil(home: Path, nombre: str) -> Path:
+        d = home / f"mis perfiles/{nombre}"
+        d.mkdir(parents=True)
+        (d / "perfil.toml").write_text(f'nombre = "{nombre}"\n')
+        return d
+
+    home = Path(tempfile.mkdtemp(dir=TEMPORAL, prefix="con espacio "))
+    datos = home / ".local/share/termstudy/datos"
+    a, b = perfil(home, "a"), perfil(home, "b")
+    r = bash(home, f'PERFIL="{a}"; guardar_perfil; ACTUALIZAR=1; PERFIL=""; elegir_perfil; echo "$PERFIL"')
+    ver("la copia del perfil, y al actualizar se usa esa", r.returncode == 0
+        and r.stdout.strip() == str(datos / "perfil-instalado"), r)
+    (b / "encargo.md").touch(0o000)
+    r = bash(home, f'PERFIL="{b}"; guardar_perfil; ACTUALIZAR=1; PERFIL=""; elegir_perfil; echo "$PERFIL"')
+    ver("si el perfil nuevo no se puede copiar, no se vuelve al de antes", r.returncode == 0
+        and r.stdout.splitlines()[-1] == str(b) and not (datos / "perfil-instalado").exists(), r)
+    a.chmod(0o555)
+    r = bash(home, f'PERFIL="{a}"; guardar_perfil; guardar_perfil; echo bien')
+    ver("un perfil de solo lectura no estorba", r.stdout.strip() == "bien"
+        and (datos / "perfil-instalado/perfil.toml").exists() and not (datos / ".perfil-instalado.vieja").exists(), r)
+    a.chmod(0o755)
+    (datos / "perfil-instalado").rename(datos / ".perfil-instalado.vieja")
+    shutil.rmtree(a)
+    r = bash(home, 'elegir_perfil; cat "$PERFIL/perfil.toml"')
+    ver("un corte al cambiar la copia del perfil no la pierde", r.returncode == 0 and 'nombre = "a"' in r.stdout, r)
+
+    bueno = hashlib.sha256(b"bueno").hexdigest()
+    (home / "cache").mkdir()
+    (home / "cache" / bueno).write_bytes(b"bue")
+    (home / "origen").write_bytes(b"bueno")
+    r = bash(home, f'TS_DESCARGAS="$HOME/cache"; descargar "file://${{HOME// /%20}}/origen" "$HOME/salida" {bueno} && cat "$HOME/salida"')
+    ver("una descarga guardada a medias no se usa", r.stdout == "bueno"
+        and (home / "cache" / bueno).read_bytes() == b"bueno", r)
 
 
 # ── Con el instalador de verdad ─────────────────────────────────────────
@@ -328,9 +442,13 @@ def paquete_real(version: str, romper: bool = False) -> bytes:
                 actual = texto.split('\nVERSION="', 1)[1].split('"', 1)[0]
                 texto = texto.replace(f'\nVERSION="{actual}"', f'\nVERSION="{version}"', 1)
                 if romper:
-                    # Ya ha cambiado programas, configuración y la base.
-                    assert "\npaso_mod() {\n" in texto
-                    texto = texto.replace("\npaso_mod() {\n", '\npaso_mod() {\n    fallo "a propósito"\n', 1)
+                    # Casi al final: ya ha cambiado programas, configuración, la base y el Gestor.
+                    assert "\npaso_lanzador() {\n" in texto
+                    texto = texto.replace("\npaso_lanzador() {\n", """
+paso_lanzador() {
+    if con_terminal; then echo otro > "$OPT/zellij"; echo otro > "$DATOS/descargado/zellij"; fi
+    fallo "a propósito"
+""", 1)
                 datos = texto.encode()
             info = zipfile.ZipInfo(f"termstudy/{rel}")
             info.create_system, info.compress_type = 3, zipfile.ZIP_DEFLATED
@@ -359,21 +477,35 @@ def reales(home: Path) -> None:
     suyos = [*suyos, *(f for f in (e.datos / "tema", e.datos / "perfil.env", e.datos / "panel.json") if f.exists())]
     antes = huella(*suyos)
 
-    # El perfil venía de una carpeta que ya no está, y hay un borrador a medias.
+    # Sin internet: lo que la versión nueva no cambia no se descarga otra vez.
+    sin_curl = TEMPORAL / "sin-curl"
+    sin_curl.mkdir()
+    (sin_curl / "curl").write_text("#!/bin/sh\nexit 6\n")
+    (sin_curl / "curl").chmod(0o755)
+
+    def gestor() -> list[str]:
+        """Versiones del Gestor que Claude Code tiene instaladas (terminal y app)."""
+        return sorted({v for f in (e.ts / "claude/plugins/installed_plugins.json",
+                                   home / ".claude/plugins/installed_plugins.json") if f.exists()
+                       for p in json.loads(f.read_text())["plugins"].values() for v in [p[0]["version"].split("+")[0]]})
+
+    # El perfil tiene cambios a medio hacer; después, su carpeta desaparece.
     origen = Path((e.datos / "perfil-origen").read_text().strip())
     copia = e.datos / "perfil-instalado"
     ver("la instalación guardó el perfil", (copia / "perfil.toml").read_bytes() == (origen / "perfil.toml").read_bytes())
     apartado = origen.with_name("perfil-apartado")
     a_medida = origen.name != "inicial"
+    suyo = (origen / "perfil.toml").read_text()
     if a_medida:
-        origen.rename(apartado)
+        lineas = ['nombre = "borrador"' if x.startswith("nombre = ") else x for x in suyo.splitlines()]
+        (origen / "perfil.toml").write_text("\n".join(lineas) + "\n")
 
     def actualiza(version: str, romper: bool) -> subprocess.CompletedProcess:
         limpiar()
         publicar(version, paquete_real(version, romper))
         (e.ts / "lib/firmantes").write_text(firmantes)   # el instalador pone la del repositorio
-        r = e.orden("instalar", "--aqui")
-        if r.returncode:
+        r = e.orden("instalar", "--aqui", ruta=f"{sin_curl}:")
+        if r.returncode and not romper:
             print((e.ts / "cache/actualizar.log").read_text()[-2500:])
         return r
 
@@ -381,7 +513,14 @@ def reales(home: Path) -> None:
     ver(f"de la {de_antes} a la 99.0.0 con el instalador de verdad", r.returncode == 0 and e.version() == "99.0.0", r)
     ver("lo de la persona sigue idéntico", huella(*suyos) == antes,
         {k for k in antes if huella(*suyos).get(k) != antes[k]})
+    ver("el Gestor es el de la 99.0.0", gestor() == ["99.0.0"], gestor())
+    if a_medida:
+        (origen / "perfil.toml").write_text(suyo)
+        origen.rename(apartado)
+    programas = huella(e.ts / "opt")
     r = actualiza("99.0.1", True)
+    ver("al volver, los programas y el Gestor son los de la 99.0.0",
+        huella(e.ts / "opt") == programas and gestor() == ["99.0.0"], gestor())
     ver("una que falla a mitad deja la 99.0.0", r.returncode == 1 and "la que tenías" in r.stderr
         and e.version() == "99.0.0" and 'VERSION="99.0.0"' in (e.ts / "base/install.sh").read_text(), r)
     ver("y lo de la persona sigue idéntico", huella(*suyos) == antes,

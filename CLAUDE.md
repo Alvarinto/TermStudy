@@ -532,11 +532,19 @@ nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
   fase de `datos/actualizacion.json` (`a-medias` si se cortó).
 - `instalar` se relanza con `systemd-run --user`, fuera de Zellij; comprueba la
   firma (`ssh-keygen -Y verify` con `lib/firmantes`) y que la versión del zip
-  sea la anunciada, guarda `$TS/base` en `$TS/base-anterior` y ejecuta
-  `install.sh --actualizar`. Si falla, instala `base-anterior`. `volver` hace lo
-  mismo a mano. Registro: `cache/actualizar.log`.
+  sea la anunciada, guarda la actual en `$TS/anterior` (`base/` y, en
+  `instalado/`, lo que no sale de ella: `opt/`, fuentes, zjstatus y
+  `claude/settings.json`) y ejecuta `install.sh --actualizar`. Si falla, repone
+  lo guardado e instala `anterior/base`, sin necesitar internet. `volver` hace
+  lo mismo a mano. Registro: `cache/actualizar.log`.
+- `datos/actualizacion-a-medias` existe desde que empieza un instalador hasta
+  que uno acaba bien (lleva su PID). Es lo que dice si hay que repetir o volver;
+  la fase de `actualizacion.json` es solo para enseñarla.
 - `--actualizar` instala el perfil de `datos/perfil-instalado`, no el de su
-  carpeta. No quites esa opción: la usa la versión que ya está instalada.
+  carpeta, y no descarga lo que ya está entero (`datos/descargado/`). No quites
+  esa opción: la usa la versión que ya está instalada.
+- `install.sh` a mano toma el mismo candado (`datos/actualizar.lock`). El origen
+  y la copia del perfil se apuntan juntos y solo si la instalación acaba bien.
 - La clave privada nunca va en el repositorio ni en GitHub. Para cambiarla, la
   pública nueva se añade a `lib/firmantes` en una versión firmada con la vieja.
 - Pruebas: `python3 -I tools/pruebas/actualizar.py` y, sobre un HOME ya

@@ -142,7 +142,7 @@ jobs:
           test -e "$T/datos/tour-pendiente" && test ! -e "$T/datos/perfil-pendiente"
           test -x "$T/bin/ts-rincon-jardin"
       - name: Actualizar (y volver atrás) con el instalador de verdad
-        run: TS_DESCARGAS="$RUNNER_TEMP/descargas" python3 -I tools/pruebas/actualizar.py --instalado "$(cat "$RUNNER_TEMP/home")"
+        run: python3 -I tools/pruebas/actualizar.py --instalado "$(cat "$RUNNER_TEMP/home")"
 
   # Modo app (la app de escritorio de Claude): sin terminal; los dos plugins en
   # el ~/.claude del HOME de prueba (con el Claude Code oficial fijado, que el
