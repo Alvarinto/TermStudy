@@ -420,24 +420,22 @@ echo '{"model": "opus", "hooks": ["viejo", "nuevo"]}' > "$TS/claude/settings.jso
         and "Ya hay" in r2.stderr and e.version() == "1.0.0", (r, r2))
     ver("y el instalador a mano también espera su turno", r3.returncode == 1
         and "ya se está instalando" in r3.stderr, r3)
-    con_la_persona()
-    funciones()
-    publicacion()
+
+def preparado(pulsa: int = 2, guion: str = "") -> Estudio:
+    """Con la 1.1.0 vista y programas falsos que apuntan lo que se les pide."""
+    e = nuevo()
+    for nombre, sale in (("ts-dialogo", pulsa), ("ts-notificar", 0), ("ts-reiniciar", 0)):
+        f = e.ts / "bin" / nombre
+        f.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "${{@:-sin nada}}" >> "{e.ts}/{nombre}.txt"\nexit {sale}\n')
+        f.chmod(0o755)
+    publicar("1.1.0", paquete("1.1.0", guion))
+    GitHub.versiones[-1]["body"] = NOTAS
+    e.orden("mirar")
+    return e
 
 
 def con_la_persona() -> None:
     """La ventanita, los avisos y la actualización al abrir."""
-    def preparado(pulsa: int = 2, guion: str = "") -> Estudio:
-        e = nuevo()
-        for nombre, sale in (("ts-dialogo", pulsa), ("ts-notificar", 0), ("ts-reiniciar", 0)):
-            f = e.ts / "bin" / nombre
-            f.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "${{@:-sin nada}}" >> "{e.ts}/{nombre}.txt"\nexit {sale}\n')
-            f.chmod(0o755)
-        publicar("1.1.0", paquete("1.1.0", guion))
-        GitHub.versiones[-1]["body"] = NOTAS
-        e.orden("mirar")
-        return e
-
     def dicho(e: Estudio, nombre: str) -> str:
         f = e.ts / f"{nombre}.txt"
         return f.read_text() if f.exists() else ""
@@ -549,14 +547,13 @@ def con_la_persona() -> None:
         p = e.lanzar("al-abrir")
         time.sleep(1.5)
         espera = p.poll() is None
-        (e.datos / "actualizacion.json").write_text('{"fase": "esperando"}')
-        try:
-            p.communicate(timeout=5)
-            sigue = True
-        except subprocess.TimeoutExpired:
-            p.kill()
-            sigue = False
-    ver("al abrir con una en marcha espera a que instale, no a que reinicie", espera and sigue, (espera, sigue))
+    try:
+        p.communicate(timeout=5)
+        sigue = True
+    except subprocess.TimeoutExpired:
+        p.kill()
+        sigue = False
+    ver("al abrir con una en marcha, espera a que acabe", espera and sigue, (espera, sigue))
 
     # El de verdad sale con 10 en «--faltan» (tools/pruebas/poppler-linux.sh).
     e = preparado()
@@ -572,6 +569,9 @@ def con_la_persona() -> None:
         and not (e.ts / "instaladores.txt").exists() and "contraseña" in e.estado()["mensaje"]
         and e.estado()["nueva"] is not None, (r, e.estado()))
 
+
+def al_acabar() -> None:
+    """ts-estudio tras una actualización, y la pregunta de reiniciar."""
     # ts-estudio: si al abrir cambia la versión, sigue el ts-estudio nuevo.
     e = nuevo()
     shutil.copy(RAIZ / "bin/ts-estudio", e.ts / "bin")
@@ -608,24 +608,86 @@ case "$*" in list-sessions*) echo "estudio [Created]" ;; *query-tab-names) echo 
     ver("la sesión vieja estrena la versión al abrir, si nadie trabaja ni la tiene abierta",
         vistas == ["retoma", "1.0.0", "retoma", "retoma"], vistas)
 
-    # Al acabar: reinicia si hay ventana, y cuando Claude termina.
-    def tras_instalar(ventana: str) -> tuple[bool, int]:
+    # Al acabar: nunca se reinicia solo. Se pregunta en un aviso, cuando Claude termina.
+    def tras_instalar(aviso: str, ventana: str = "1 terminal_1 claude\\n", ocupado: int = 1,
+                      acaba: str = "1.1.0", que: str = "instalar") -> tuple[Estudio, str]:
+        """`aviso`: qué hace el ts-notificar falso con --botones; `ocupado`: cuántas veces sale ⏳."""
         e = preparado()
+        (e.ts / "estado").mkdir()
+        (e.ts / "estado/sesion-version").write_text("1.0.0\n")
+        (e.ts / "ocupado").write_text("x" * ocupado)
         (e.ts / "bin/zellij").write_text(f"""#!/usr/bin/env bash
-echo "$*" >> "{e.ts}/zellij.txt"
 case "$*" in
     list-sessions*) echo "estudio [Created]" ;;
-    *query-tab-names) [[ -e "{e.ts}/ya" ]] && echo General || echo "General ⏳"; touch "{e.ts}/ya" ;;
+    *query-tab-names)
+        n="$(cat "{e.ts}/ocupado")"
+        if [[ -n "$n" ]]; then echo "General ⏳"; printf %s "${{n#x}}" | tee "{e.ts}/ocupado.n" | cat - | head -0
+            mv "{e.ts}/ocupado.n" "{e.ts}/ocupado"; echo ocupado >> "{e.ts}/orden.txt"
+        else echo General; fi ;;
     *list-clients) printf "CLIENT_ID\\n{ventana}" ;;
 esac
 """)
-        (e.ts / "bin/zellij").chmod(0o755)
-        e.orden("instalar", "--reiniciar", "--aqui")
-        return (e.ts / "ts-reiniciar.txt").exists(), (e.ts / "zellij.txt").read_text().count("query-tab-names")
+        (e.ts / "bin/ts-notificar").write_text(f"""#!/usr/bin/env bash
+if [[ "$1" == --botones ]]; then echo pregunta >> "{e.ts}/orden.txt"; {aviso}
+else echo "aviso: $2" >> "{e.ts}/orden.txt"; fi
+""")
+        (e.ts / "bin/ts-reiniciar").write_text(f"""#!/usr/bin/env bash
+echo reinicia >> "{e.ts}/orden.txt"
+""")
+        for nombre in ("zellij", "ts-notificar", "ts-reiniciar"):
+            (e.ts / "bin" / nombre).chmod(0o755)
+        if que == "volver":
+            e.orden("instalar", "--aqui")
+            (e.ts / "orden.txt").unlink()
+            (e.ts / "estado/sesion-version").write_text("1.1.0\n")
+        r = e.orden(que, "--ofrecer-reinicio", "--aqui")
+        orden = (e.ts / "orden.txt").read_text() if (e.ts / "orden.txt").exists() else ""
+        return e, " ".join(orden.split("\n")).strip() if r.returncode == 0 and e.version() == acaba else str(r)
 
-    con, sin = tras_instalar("1 terminal_1 claude\\n"), tras_instalar("")
-    ver("al acabar espera a Claude y reinicia; sin ventana, no abre ninguna", con == (True, 2) and sin == (False, 2),
-        (con, sin))
+    e, orden = tras_instalar("echo 0")
+    ver("al acabar espera a Claude, pregunta y, con «Reiniciar ahora», reinicia",
+        orden == "ocupado pregunta reinicia", orden)
+    e, orden = tras_instalar("echo 0", ocupado=0, acaba="1.0.0", que="volver")
+    ver("… y lo mismo al volver a la anterior", orden == "pregunta reinicia", orden)
+    e, orden = tras_instalar("echo 1")
+    ver("… con «Luego», no", orden == "ocupado pregunta", orden)
+    e, orden = tras_instalar("sleep 1.2", ocupado=0)
+    ver("… si se cierra el aviso, tampoco", orden == "pregunta", orden)
+    e, orden = tras_instalar("exit 1", ocupado=0)
+    ver("… sin botones en los avisos, dice que está en el Gestor",
+        orden.startswith("pregunta aviso:") and "en el Gestor" in orden and "reinicia" not in orden.split(), orden)
+    e, orden = tras_instalar(":", ocupado=0)
+    ver("… ni si vuelve al momento sin preguntar", "en el Gestor" in orden and "reinicia" not in orden.split(), orden)
+    e, orden = tras_instalar("echo 0", ventana="", ocupado=0)
+    ver("… sin ventana abierta no pregunta: se estrena al abrir", orden == "aviso: Ya tienes la 1.1.0.", orden)
+    # Claude empieza a contestar justo antes de que se pulse: se vuelve a preguntar.
+    e, orden = tras_instalar('[[ -e "$0.ya" ]] || printf x > "${0%/bin/*}/ocupado"; touch "$0.ya"; echo 0', ocupado=0)
+    ver("… si Claude ha empezado otra cosa, no lo corta", orden == "pregunta ocupado pregunta reinicia", orden)
+    # Se reinicia desde el Gestor con el aviso en pantalla: el aviso se retira solo.
+    TRAS = 'trap "echo retirado >> \\"${0%/bin/*}/orden.txt\\"; exit 0" INT; '
+    ESPERA = 'for i in {1..100}; do sleep 0.1; done; echo 0'
+    e, orden = tras_instalar('trap "echo retirado >> \\"${0%/bin/*}/orden.txt\\"; exit 0" INT; '
+                             'cp "${0%/bin/*}/datos/version" "${0%/bin/*}/estado/sesion-version"; '
+                             'for i in {1..100}; do sleep 0.1; done; echo 0', ocupado=0)
+    ver("… si se reinicia desde el Gestor, el aviso se retira", orden == "pregunta retirado", orden)
+    # Con el aviso en pantalla: no estorba a otra actualización, y si se vuelve atrás se retira.
+    e, orden = tras_instalar(TRAS + 'T="${0%/bin/*}"; flock -n "$T/datos/actualizar.lock" echo libre >> "$T/orden.txt"; '
+                             'echo 1.0.0 > "$T/datos/version"; ' + ESPERA, ocupado=0, acaba="1.0.0")
+    ver("… mientras pregunta no estorba, y si cambia la versión el aviso se retira", orden == "pregunta libre retirado", orden)
+    e = preparado()
+    (e.ts / "bin/zellij").write_text("#!/usr/bin/env bash\ncase \"$*\" in list-sessions*) echo 'estudio [Created]' ;;\n"
+                                     "*query-tab-names) echo General ;; *list-clients) printf 'C\\n1 x y\\n' ;; esac\n")
+    (e.ts / "bin/zellij").chmod(0o755)
+    (e.ts / "bin/ts-notificar").write_text(f'#!/usr/bin/env bash\necho $$ > "{e.ts}/pid"\ntrap "" INT\n{ESPERA}\n')
+    p = e.lanzar("instalar", "--ofrecer-reinicio", "--aqui")
+    limite = time.monotonic() + 15
+    while time.monotonic() < limite and not (e.ts / "pid").exists():
+        time.sleep(0.05)
+    time.sleep(0.2)
+    p.terminate()
+    p.communicate()
+    pid = (e.ts / "pid").read_text().strip()
+    ver("… y si se corta, no queda ningún aviso detrás", not Path(f"/proc/{pid}").exists(), pid)
 
 
 NOTAS = """
@@ -914,14 +976,25 @@ def reales(home: Path) -> None:
         apartado.rename(origen)
 
 
+PARTES = {"nucleo": rapidas, "persona": con_la_persona, "al-acabar": al_acabar, "funciones": funciones,
+          "publicar": publicacion}
+
 if __name__ == "__main__":
     inicio = time.monotonic()
     try:
         if sys.argv[1:2] == ["--instalado"]:
             reales(Path(sys.argv[2]))
+        elif sys.argv[1:2] == ["--parte"]:
+            PARTES[sys.argv[2]]()
         else:
-            rapidas()
+            # Cada parte, en su proceso y con su servidor: no dependen unas de otras.
+            en_marcha = [subprocess.Popen([sys.executable, "-I", __file__, "--parte", p], stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, text=True) for p in PARTES]
+            for p in en_marcha:
+                print(p.communicate()[0], end="")
+                fallos += p.returncode != 0
     finally:
         shutil.rmtree(TEMPORAL, ignore_errors=True)
-    print(f"\n{'✗ ' + str(fallos) + ' fallos' if fallos else '✓ todo bien'} ({time.monotonic() - inicio:.0f} s)")
+    if sys.argv[1:2] != ["--parte"]:
+        print(f"\n{'✗ con fallos' if fallos else '✓ todo bien'} ({time.monotonic() - inicio:.0f} s)")
     sys.exit(1 if fallos else 0)

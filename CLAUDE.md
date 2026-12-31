@@ -556,8 +556,12 @@ nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
   Una que ya falló no se repite sola, y sin internet no insiste en una hora. Los
   avisos, con `ts-notificar`. `ts-estudio` apunta en `estado/sesion-version` con
   qué versión se abrió la sesión: si ya es otra, no hay ⏳ ni otra ventana (`zellij
-  action list-clients`), la monta de nuevo. Al acabar una actualización, sin
-  ventana no se reinicia: ya lo hará eso al abrir.
+  action list-clients`), la monta de nuevo.
+- **Nunca se reinicia el Estudio sin que la persona lo pulse** (decidido al probar
+  la 0.6.1). Con `--ofrecer-reinicio`, ya sin el candado, `ts-notificar --botones`
+  pregunta cuando no hay ⏳: un aviso y no una ventanita, que quitaría el teclado a
+  quien escribe. El botón del Gestor está todo el tiempo; sin ventana abierta no se
+  pregunta, porque la versión se estrena al abrir.
 - Las notas de GitHub no van firmadas: `estado` (que lee Claude) no las da y la
   ventanita les quita formato y enlaces.
 - En el Gestor (`hooks/actualizar.tsx`, terminal y app): llama a `mirar` al

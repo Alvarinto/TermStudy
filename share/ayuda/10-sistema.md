@@ -79,9 +79,9 @@ Si la hay, en el Gestor sale el botón **🔄 Actualizar**:
 
 - Al pulsarlo ves las novedades y eliges **Actualizar ahora**, **Saltar esta**
   o **Luego**.
-- Tarda un par de minutos y puedes seguir estudiando. Al acabar, el Estudio se
-  reinicia solo cuando Claude no esté a medias de nada, y cada conversación
-  sigue donde estaba.
+- Tarda un par de minutos y puedes seguir estudiando. Al acabar sale un aviso
+  con **Reiniciar ahora** y **Luego**, y el mismo botón en el Gestor. No se
+  reinicia nunca solo, y cada conversación sigue donde estaba.
 - Tus apuntes, tu progreso, tu tema y tu perfil **no cambian**. Si algo falla,
   se queda la versión que tenías.
 - Si alguna vez sale **🔧 Arreglar la actualización** (por ejemplo, se apagó el

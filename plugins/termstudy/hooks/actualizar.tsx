@@ -1,6 +1,6 @@
 // ── TermStudy · actualizaciones en el Gestor (terminal y app) ───────────
 // Todo lo hace ts-actualizar: mirar en GitHub (como mucho una vez al día), la
-// ventanita con las novedades, instalar fuera de la sesión y reiniciar. Aquí
+// ventanita con las novedades, instalar fuera de la sesión y avisar. Aquí
 // solo se enseña cómo va, y solo si hay algo que decir. En Windows todavía no
 // se actualiza desde el Estudio: no sale nada.
 
@@ -14,7 +14,7 @@ import type { Motor } from './comun'
 const NADA: GestorActualizacion = { nueva: '', situacion: '', sola: false }
 const actualizacion = atom({ plugin: 'termstudy', key: 'actualizacion' } as const, NADA)
 
-const EN_CURSO = ['mirando', 'bajando', 'instalando', 'volviendo', 'esperando']
+const EN_CURSO = ['mirando', 'bajando', 'instalando', 'volviendo']
 const ESTADO_CADA_S = 60
 const EN_CURSO_CADA_S = 5
 const MIRAR_CADA_S = 3600
@@ -111,7 +111,7 @@ export async function filaActualizacion($: Motor, e: RenderInput<'Pane'>): Promi
   if (situacion === 'reiniciar') {
     return entorno.modo === 'app'
       ? <Text color="success" wrap="wrap">✅ Estudio actualizado: lo verás en las sesiones nuevas.</Text>
-      : <Button key="estrenar" variant="primary" label="✅ Actualizado: reiniciar"
+      : <Button key="estrenar" variant="primary" label="✅ Actualizado · Reiniciar ahora"
         onPress={() => ejecutar($, 'ts-reiniciar').catch(() => undefined)} />
   }
   if (nueva === '') return null

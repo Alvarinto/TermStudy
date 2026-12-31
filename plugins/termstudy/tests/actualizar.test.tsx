@@ -47,6 +47,8 @@ for (const [nombre, surface] of [['terminal', 'terminal'], ['app', 'desktop']] a
     if (nombre === 'app') {
       expect(await ui.find({ type: 'Text', text: /sesiones nuevas/ })).toBeDefined()
     } else {
+      expect(pedidas).not.toContain('reiniciar')   // nunca por su cuenta
+      expect(await ui.find({ key: 'estrenar', text: /Reiniciar ahora/ })).toBeDefined()
       await ui.press({ key: 'estrenar' })
       expect(pedidas.at(-1)).toBe('reiniciar')
     }
