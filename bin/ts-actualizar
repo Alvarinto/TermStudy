@@ -497,7 +497,8 @@ def actualizar(sin_contrasena: bool = False) -> str:
         nueva = pendiente(con_saltada=True)
         if nueva is None:
             if mezclada():   # la que se cortó ya no está publicada, o se hizo a mano
-                return volver(saltarla=False)
+                # Si lo que se cortó era una vuelta, la que se dejaba sigue sin quererse.
+                return volver(saltarla=intentada() == instalada())
             marcar("")
             return ""
         version = nueva["version"]
@@ -598,6 +599,12 @@ def estudio_abierto() -> bool:
                for s in zellij("list-sessions", "--no-formatting").splitlines())
 
 
+def con_ventana() -> bool:
+    """¿Hay alguna ventana en la sesión? (cerrarla solo la desengancha)"""
+    lineas = zellij("--session", "estudio", "action", "list-clients").splitlines()
+    return len(lineas) != 1   # la primera es la cabecera; sin respuesta, se supone que sí
+
+
 def reiniciar(version: str) -> None:
     """Reabre el Estudio cuando ningún Claude esté a medias (⏳ en su pestaña)."""
     if not estudio_abierto():
@@ -611,7 +618,8 @@ def reiniciar(version: str) -> None:
             return
         time.sleep(3)
     marcar("hecha", version)
-    if not estudio_abierto():   # se cerró mientras tanto
+    # Sin ventana no se abre una: ts-estudio monta la sesión nueva al volver.
+    if not estudio_abierto() or not con_ventana():
         return
     subprocess.run([str(TS / "bin/ts-reiniciar")], check=False)
 
@@ -755,8 +763,8 @@ def fuera_de_la_sesion(*orden: str) -> None:
     if not lanzado:   # sin systemd: al menos, en su propia sesión
         subprocess.Popen(yo, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, cwd=HOME, start_new_session=True)
-    for _ in range(50):   # hasta que arranca: el Gestor mira justo después
-        if en_marcha() or leer(MARCHA) != antes:
+    for _ in range(50):   # hasta que apunta cómo va: el Gestor lo mira justo después
+        if leer(MARCHA) != antes:
             break
         time.sleep(0.1)
     if orden[-1] != "--sin-contrasena":

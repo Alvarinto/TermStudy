@@ -555,7 +555,9 @@ nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
   pendiente si `install.sh --faltan` no sale con 10 (haría falta la contraseña).
   Una que ya falló no se repite sola, y sin internet no insiste en una hora. Los
   avisos, con `ts-notificar`. `ts-estudio` apunta en `estado/sesion-version` con
-  qué versión se abrió la sesión: si ya es otra y no hay ⏳, la monta de nuevo.
+  qué versión se abrió la sesión: si ya es otra, no hay ⏳ ni otra ventana (`zellij
+  action list-clients`), la monta de nuevo. Al acabar una actualización, sin
+  ventana no se reinicia: ya lo hará eso al abrir.
 - Las notas de GitHub no van firmadas: `estado` (que lee Claude) no las da y la
   ventanita les quita formato y enlaces.
 - En el Gestor (`hooks/actualizar.tsx`, terminal y app): llama a `mirar` al

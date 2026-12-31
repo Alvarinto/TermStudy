@@ -431,7 +431,7 @@ def con_la_persona() -> None:
         e = nuevo()
         for nombre, sale in (("ts-dialogo", pulsa), ("ts-notificar", 0), ("ts-reiniciar", 0)):
             f = e.ts / "bin" / nombre
-            f.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" >> "{e.ts}/{nombre}.txt"\nexit {sale}\n')
+            f.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "${{@:-sin nada}}" >> "{e.ts}/{nombre}.txt"\nexit {sale}\n')
             f.chmod(0o755)
         publicar("1.1.0", paquete("1.1.0", guion))
         GitHub.versiones[-1]["body"] = NOTAS
@@ -501,6 +501,15 @@ def con_la_persona() -> None:
     e.orden("al-abrir")
     ver("… y en modo «solo» no se vuelve a instalar la que se dejó", e.version() == "1.0.0"
         and (e.datos / "version-saltada").read_text() == "1.1.0\n", e.estado())
+
+    # 1.1.0 entera, una vuelta que se corta y «Repetirla».
+    e = preparado()
+    e.orden("instalar", "--aqui")
+    e.orden("modo", "solo")
+    (e.datos / "actualizacion-a-medias").write_text("999999999 1.1.0\n")
+    e.orden("instalar", "--aqui")
+    e.orden("al-abrir")
+    ver("… ni si lo que se cortó era la vuelta", e.version() == "1.0.0", e.estado())
 
     e = preparado()
     ventana = e.ts / "bin/ts-dialogo"
@@ -576,7 +585,7 @@ def con_la_persona() -> None:
     ver("ts-estudio sigue con el de la versión nueva", r.stdout == "el nuevo\n", r)
 
     # Una sesión abierta con la versión de antes se monta de nuevo, salvo con un Claude a medias.
-    def abrir(pestanas: str, abierta_con: str) -> str:
+    def abrir(pestanas: str, abierta_con: str, ventana: str = "") -> str:
         e = nuevo()
         shutil.copy(RAIZ / "bin/ts-estudio", e.ts / "bin")
         shutil.copy(RAIZ / "lib/entorno.sh", e.ts / "lib")
@@ -584,16 +593,39 @@ def con_la_persona() -> None:
         (e.ts / "estado/sesion-version").write_text(abierta_con + "\n")
         for nombre, guion in (("ts-actualizar", ""), ("ts-layout", 'echo "🏡 General"'), ("zellij", f"""
 echo "$*" >> "{e.ts}/zellij.txt"
-case "$*" in list-sessions*) echo "estudio [Created]" ;; *query-tab-names) echo "{pestanas}" ;; esac""")):
+case "$*" in list-sessions*) echo "estudio [Created]" ;; *query-tab-names) echo "{pestanas}" ;;
+*list-clients) printf "CLIENT_ID\\n{ventana}" ;; esac""")):
             (e.ts / "bin" / nombre).write_text(f"#!/usr/bin/env bash\n{guion}\n")
             (e.ts / "bin" / nombre).chmod(0o755)
         subprocess.run(["bash", e.ts / "bin/ts-estudio"], env={**os.environ, "HOME": str(e.home)},
                        capture_output=True, check=False)
+        # (lo que queda es lo último que hace: enganchar o crear)
         ultima = (e.ts / "zellij.txt").read_text().splitlines()[-1]
         return "retoma" if ultima.startswith("attach") else (e.ts / "estado/sesion-version").read_text().strip()
 
-    vistas = [abrir("🏡 General", "1.0.0"), abrir("🏡 General", "0.9.0"), abrir("🏡 General ⏳", "0.9.0")]
-    ver("la sesión vieja estrena la versión al abrir, si nadie trabaja", vistas == ["retoma", "1.0.0", "retoma"], vistas)
+    vistas = [abrir("🏡 General", "1.0.0"), abrir("🏡 General", "0.9.0"), abrir("🏡 General ⏳", "0.9.0"),
+              abrir("🏡 General", "0.9.0", "1 terminal_1 claude\\n")]
+    ver("la sesión vieja estrena la versión al abrir, si nadie trabaja ni la tiene abierta",
+        vistas == ["retoma", "1.0.0", "retoma", "retoma"], vistas)
+
+    # Al acabar: reinicia si hay ventana, y cuando Claude termina.
+    def tras_instalar(ventana: str) -> tuple[bool, int]:
+        e = preparado()
+        (e.ts / "bin/zellij").write_text(f"""#!/usr/bin/env bash
+echo "$*" >> "{e.ts}/zellij.txt"
+case "$*" in
+    list-sessions*) echo "estudio [Created]" ;;
+    *query-tab-names) [[ -e "{e.ts}/ya" ]] && echo General || echo "General ⏳"; touch "{e.ts}/ya" ;;
+    *list-clients) printf "CLIENT_ID\\n{ventana}" ;;
+esac
+""")
+        (e.ts / "bin/zellij").chmod(0o755)
+        e.orden("instalar", "--reiniciar", "--aqui")
+        return (e.ts / "ts-reiniciar.txt").exists(), (e.ts / "zellij.txt").read_text().count("query-tab-names")
+
+    con, sin = tras_instalar("1 terminal_1 claude\\n"), tras_instalar("")
+    ver("al acabar espera a Claude y reinicia; sin ventana, no abre ninguna", con == (True, 2) and sin == (False, 2),
+        (con, sin))
 
 
 NOTAS = """
