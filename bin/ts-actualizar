@@ -6,12 +6,13 @@
                                   siempre. No envía nada de la persona.
   ts-actualizar estado            en JSON: versión instalada, la nueva si la
                                   hay y cómo va (o cómo acabó) la actualización
-  ts-actualizar instalar [--reiniciar] [--aqui]
-                                  la instala; con --reiniciar, reabre el Estudio
-                                  cuando ningún Claude esté trabajando. Va fuera
-                                  de la sesión de Zellij, salvo con --aqui.
+  ts-actualizar instalar [--ofrecer-reinicio] [--aqui]
+                                  la instala. Nunca reinicia el Estudio por su
+                                  cuenta: con --ofrecer-reinicio lo pregunta al
+                                  acabar, en un aviso con botones. Va fuera de la
+                                  sesión de Zellij, salvo con --aqui.
   ts-actualizar saltar VERSIÓN    no avisar más de esa versión
-  ts-actualizar volver [--reiniciar] [--aqui]   reinstala la versión anterior
+  ts-actualizar volver [--ofrecer-reinicio] [--aqui]   reinstala la anterior
   ts-actualizar ventanita         las novedades y qué hacer, con botones (lo
                                   abre el Gestor)
   ts-actualizar modo [aviso|solo|no]   «aviso» (de serie): mira sola y espera al
@@ -75,10 +76,10 @@ DIA, HORA = 86_400, 3_600
 MAX_ZIP, MAX_EXTRAIDO = 100 * 1024**2, 500 * 1024**2
 ESPACIO_LIBRE, ESPACIO_TEMPORAL = 1024**3, 300 * 1024**2
 ESPERA_INSTALADOR = HORA
-ESPERA_CLAUDE = 15 * 60
+ESPERA_REINICIO = HORA   # lo que espera el aviso de reiniciar; después queda el botón
 ESPERA_ABRIR = 3 * 60
 ESPERA_VENTANITA = 9 * 60   # el Gestor espera como mucho 10 min a un programa
-EN_CURSO = ("mirando", "bajando", "instalando", "volviendo", "esperando")
+EN_CURSO = ("mirando", "bajando", "instalando", "volviendo")
 FALTAN_PROGRAMAS = 10   # código de salida de «install.sh --faltan»
 
 
@@ -605,23 +606,52 @@ def con_ventana() -> bool:
     return len(lineas) != 1   # la primera es la cabecera; sin respuesta, se supone que sí
 
 
-def reiniciar(version: str) -> None:
-    """Reabre el Estudio cuando ningún Claude esté a medias (⏳ en su pestaña)."""
-    if not estudio_abierto():
-        return
-    marcar("esperando", version, "Se reiniciará cuando Claude termine lo que está haciendo.")
-    limite = time.monotonic() + ESPERA_CLAUDE
-    while any(p.rstrip().endswith("⏳") for p in
-              zellij("--session", "estudio", "action", "query-tab-names").splitlines()):
-        if time.monotonic() > limite:
-            marcar("hecha", version, "Falta reiniciar el Estudio para estrenarla.")
+def trabajando() -> bool:
+    """¿Hay algún Claude contestando? (⏳ en su pestaña)"""
+    return any(p.rstrip().endswith("⏳") for p in
+               zellij("--session", "estudio", "action", "query-tab-names").splitlines())
+
+
+def por_estrenar(version: str) -> bool:
+    """¿Sigue abierta, en una ventana, una sesión de otra versión?"""
+    return leer(TS / "estado/sesion-version") != version and estudio_abierto() and con_ventana()
+
+
+def ofrecer_reinicio(titulo: str, texto: str, version: str) -> None:
+    """Un aviso del escritorio con «Reiniciar ahora» y «Luego», cuando ningún
+    Claude esté contestando. Es un aviso y no una ventanita para no quitarle el
+    teclado a quien está escribiendo. Nunca se reinicia sin que lo pulse; el
+    botón del Gestor sigue ahí todo el tiempo."""
+    limite = time.monotonic() + ESPERA_REINICIO
+    while por_estrenar(version) and time.monotonic() < limite:
+        if trabajando():
+            time.sleep(2)
+        elif not pulsa_reiniciar(titulo, texto, version, limite):
             return
-        time.sleep(3)
-    marcar("hecha", version)
-    # Sin ventana no se abre una: ts-estudio monta la sesión nueva al volver.
-    if not estudio_abierto() or not con_ventana():
-        return
-    subprocess.run([str(TS / "bin/ts-reiniciar")], check=False)
+        elif not trabajando():   # si Claude ha empezado mientras tanto, se pregunta luego
+            subprocess.run([str(TS / "bin/ts-reiniciar")], check=False)
+            return
+
+
+def pulsa_reiniciar(titulo: str, texto: str, version: str, limite: float) -> bool:
+    texto += " Falta reiniciarlo: tus conversaciones siguen donde estaban."
+    try:
+        p = subprocess.Popen([str(TS / "bin/ts-notificar"), "--botones", titulo, texto, "Reiniciar ahora", "Luego"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    except OSError:
+        return False
+    while p.poll() is None:
+        if time.monotonic() > limite or not por_estrenar(version):   # ya se reinició desde el Gestor
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGINT)   # así notify-send retira el aviso
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(timeout=5)
+            return False
+        time.sleep(0.5)
+    if p.returncode != 0:   # un escritorio sin botones en los avisos
+        notificar(titulo, "Cuando te venga bien, pulsa «Reiniciar ahora» en el Gestor.")
+        return False
+    return p.stdout.read().strip() == "0"
 
 
 # ── Con la persona ──────────────────────────────────────────────────────
@@ -693,7 +723,7 @@ def ventanita() -> None:
             raise Fallo("La última instalación se quedó a medias: repítela como la hiciste.")
         r = dialogo("Arreglar la actualización", texto, "Repetirla", f"Volver a la {anterior}", "Luego")
         if r < 2:
-            fuera_de_la_sesion(("instalar", "volver")[r], "--reiniciar")
+            fuera_de_la_sesion(("instalar", "volver")[r], "--ofrecer-reinicio")
         return
     nueva = pendiente()
     if nueva is None:
@@ -704,11 +734,11 @@ def ventanita() -> None:
         texto += f"{resumen}\n\n"
     if e["fase"] == "fallida" and e["version"] == version and e["mensaje"]:
         texto += "La última vez no se pudo instalar.\n\n"
-    texto += ("Tarda un par de minutos y puedes seguir estudiando. Al acabar, el Estudio se reinicia "
-              "solo cuando Claude no esté a medias de nada. Tus apuntes no se tocan.")
+    texto += ("Tarda un par de minutos y puedes seguir estudiando. Al acabar te aviso, y reinicias el "
+              "Estudio cuando quieras. Tus apuntes no se tocan.")
     r = dialogo("Actualizar el Estudio", texto, "Actualizar ahora", "Saltar esta", "Luego")
     if r == 0:
-        fuera_de_la_sesion("instalar", "--reiniciar")
+        fuera_de_la_sesion("instalar", "--ofrecer-reinicio")
     elif r == 1:
         escribir(DATOS / "version-saltada", version + "\n")
 
@@ -725,18 +755,19 @@ def al_abrir() -> None:
             return
         print(f"\n  🔄 Actualizando el Estudio a la {nueva['version']}. Se abrirá solo al acabar…", flush=True)
         fuera_de_la_sesion("instalar", "--sin-contrasena")
-    elif not falta_instalar():
-        return
     else:
         print("\n  🔄 El Estudio se está actualizando. Se abrirá solo al acabar…", flush=True)
     limite = time.monotonic() + ESPERA_ABRIR
-    while en_marcha() and falta_instalar() and time.monotonic() < limite:
+    while en_marcha() and time.monotonic() < limite:
         time.sleep(0.5)
 
 
-def falta_instalar() -> bool:
-    """Lo que está en marcha, ¿aún instala, o solo espera para reiniciar?"""
-    return leer_json(MARCHA).get("fase") not in ("esperando", "hecha")
+def contar_hecha(titulo: str, texto: str, version: str, ofrecer: bool) -> None:
+    """Al acabar, ya sin el candado: el aviso, o la pregunta si hay que reiniciar."""
+    if ofrecer and por_estrenar(version):
+        ofrecer_reinicio(titulo, texto, version)
+    else:
+        notificar(titulo, texto)
 
 
 # ── Órdenes ─────────────────────────────────────────────────────────────
@@ -804,27 +835,23 @@ def main() -> int:
             print("Ya tienes la última versión.")
     elif orden == "estado" and not resto:
         print(json.dumps(estado(), ensure_ascii=False, indent=2))
-    elif orden == "instalar" and opciones <= {"--reiniciar", "--aqui", "--sin-contrasena"} and not valores:
+    elif orden == "instalar" and opciones <= {"--ofrecer-reinicio", "--aqui", "--sin-contrasena"} and not valores:
         if not aqui:
             fuera_de_la_sesion(orden, *opciones)
             return 0
         with candado(), contando("--sin-contrasena" in opciones):
             version = actualizar("--sin-contrasena" in opciones)
-            if version:
-                notificar("Estudio actualizado", f"Ya tienes la {version}.")
-            print(f"✓ Tu Estudio está en la versión {version}." if version else "Ya tienes la última versión.")
-            if version and "--reiniciar" in opciones:
-                reiniciar(version)
-    elif orden == "volver" and opciones <= {"--reiniciar", "--aqui"} and not valores:
+        print(f"✓ Tu Estudio está en la versión {version}." if version else "Ya tienes la última versión.", flush=True)
+        if version:
+            contar_hecha("Estudio actualizado", f"Ya tienes la {version}.", version, "--ofrecer-reinicio" in opciones)
+    elif orden == "volver" and opciones <= {"--ofrecer-reinicio", "--aqui"} and not valores:
         if not aqui:
             fuera_de_la_sesion(orden, *opciones)
             return 0
         with candado(), contando():
             version = volver()
-            notificar("Estudio arreglado", f"Has vuelto a la {version}.")
-            print(f"✓ Has vuelto a la {version}.")
-            if "--reiniciar" in opciones:
-                reiniciar(version)
+        print(f"✓ Has vuelto a la {version}.", flush=True)
+        contar_hecha("Estudio arreglado", f"Has vuelto a la {version}.", version, "--ofrecer-reinicio" in opciones)
     elif orden == "ventanita" and not resto:
         with una_ventanita() as sola:
             if sola:
@@ -864,6 +891,8 @@ def cerrar(numero: int, _) -> None:
 
 
 if __name__ == "__main__":
+    # Lanzado en segundo plano puede venir ignorada, y el aviso de reiniciar la heredaría.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     for s in ("SIGTERM", "SIGHUP"):   # para cerrar también el instalador
         if hasattr(signal, s):
             signal.signal(getattr(signal, s), cerrar)

@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
 # Aviso del escritorio con el nombre y el icono del Estudio.
 #   ts-notificar TITULO TEXTO
+#   ts-notificar --botones TITULO TEXTO A B   se queda hasta que se pulse uno o
+#                        se cierre; escribe 0 o 1 (nada si se cierra). Falla si el
+#                        escritorio no admite botones.
+if [[ "${1:-}" == --botones ]]; then
+    exec notify-send --app-name="@ESTUDIO_PRODUCTO@" --icon=@ESTUDIO_ICONO@ --expire-time=0 \
+        --action="0=$4" --action="1=$5" "$2" "$3" 2>/dev/null
+fi
 notify-send --app-name="@ESTUDIO_PRODUCTO@" --icon=@ESTUDIO_ICONO@ "${1:-}" "${2:-}" 2>/dev/null || true

@@ -4,6 +4,12 @@ Cada versión tiene una sección **Para perfiles**: lo que conviene revisar si
 tu perfil sustituye archivos de la base o usa claves nuevas. Una versión
 mayor solo sube cuando cambia el esquema del perfil (y entonces se migra solo).
 
+## 0.6.2
+
+- **Tú decides cuándo se reinicia**: al acabar una actualización, el Estudio ya no
+  se reinicia solo. Sale un aviso con «Reiniciar ahora» y «Luego», y el mismo
+  botón se queda en el Gestor.
+
 ## 0.6.1
 
 - **Vídeos en ordenadores lentos**: si el navegador tarda en arrancar, Claude le
