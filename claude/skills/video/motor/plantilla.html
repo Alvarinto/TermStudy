@@ -21,6 +21,10 @@
     <span id="donde" aria-live="polite"></span>
   </header>
 
+  <nav id="indice" aria-label="Capítulos">
+    <ol id="lista"></ol>
+  </nav>
+
   <section id="escena">
     <div id="marco">
       <svg id="lienzo" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Animación">
@@ -40,7 +44,8 @@
 
   <footer id="mandos">
     <button id="play" type="button" aria-label="Reproducir">▶</button>
-    <div id="barra" role="group" aria-label="Capítulos"></div>
+    <button id="ver-indice" type="button" class="mando" title="Índice" aria-label="Índice de capítulos" aria-controls="indice" aria-expanded="false">☰</button>
+    <div id="barra" role="group" aria-label="Avance"></div>
     <span id="reloj">0:00</span>
     <button id="velocidad" type="button" class="mando" title="Velocidad">1×</button>
     <button id="voz" type="button" class="mando" aria-pressed="false" title="Leer los subtítulos en voz alta" hidden>🔊</button>

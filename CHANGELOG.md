@@ -10,6 +10,11 @@ mayor solo sube cuando cambia el esquema del perfil (y entonces se migra solo).
   tuvieras otro por defecto. Al actualizar se corrige solo. Okular ya no se
   instala si hay otro visor, y la ayuda habla del que tengas.
 
+- **Vídeos con índice**: los capítulos salen a un lado, con lo que dura cada
+  uno, lo ya visto y si acertaste su pregunta; un clic lleva a esa parte. Con ☰
+  se esconde, y en ventanas estrechas se abre encima. Los vídeos de antes lo
+  tendrán cuando Claude los rehaga.
+
 ### Para perfiles
 
 - En `config/yazi/yazi.toml`, la opción `okular` pasa a llamarse `visor`.
