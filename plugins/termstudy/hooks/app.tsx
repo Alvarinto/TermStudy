@@ -20,6 +20,7 @@
 import { atom, read, update } from 'claude-code'
 import type { On, RenderElement, RenderInput, Settings, ThemeColors } from 'claude-code'
 
+import { filaActualizacion, latirActualizacion } from './actualizar'
 import { ESTILO, IDIOMA, PERSONA, VERBOS } from './app-perfil'
 import { apuntarSesion, latirSesion, recogerColaApp } from './cola-app'
 import {
@@ -279,11 +280,13 @@ async function empezarApp($: Motor) {
   // el siguiente no se solapa.
   let latidos = 0
   let ocupado = false
+  latirActualizacion($, 0)
   $.clock.every(1000, () => {
     if (ocupado) return
     ocupado = true
     void (async () => {
       latidos += 1
+      latirActualizacion($, latidos)
       await sincronizar($)
       await recogerColaApp($).catch(error => $.ui.log(`Cola: ${String(error)}`, { to: 'debug' }))
       const t = await $.clock.now()
@@ -381,6 +384,7 @@ export async function gestorApp($: Motor, e: RenderInput<'Pane'>): Promise<Rende
         <Text><Text bold color="warning">{r.hora}</Text><Text color="subtle">  {r.fecha}</Text></Text>
         <Button key="tema" plain label="🎨" onPress={() => abrirTemas($)} />
       </Box>
+      {await filaActualizacion($, e)}
 
       <Box flexDirection="column">
         <Text bold>{titulo}<Text color="subtle">{estado}</Text>  {tomates}</Text>

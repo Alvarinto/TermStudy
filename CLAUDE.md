@@ -327,6 +327,7 @@ tools/fondo.py              Imagen de fondo desde una receta TOML (recetas/fondo
 tools/foto.py               Imagen de fondo desde una foto de la persona (PNG/JPEG)
 tools/comprobar-huella.sh   ¿Toca algo del usuario fuera de lo permitido?
 tools/prueba-contenedor.sh  Instalación completa en contenedores Fedora/Arch
+tools/publicar-version.sh   Publica una versión firmada (beta y después estable)
 tools/publicar.sh           Copia limpia SIN historial para GitHub (comprueba palabras prohibidas, ELF, >5 MB)
 plataformas/distro/         Adaptadores de paquetes (fedora.sh, arch.sh)
 plataformas/windows/        Instalador de Windows (cmd → ps1 → instalar.py), desinstalar.py,
@@ -341,7 +342,8 @@ bin/                        ts-ventana (abre el terminal), ts-estudio (sesión),
                             repasar, ts-pestana, ts-preguntar, ts-nueva-asignatura,
                             ts-quitar-asignatura, ts-reiniciar, ts-ayuda, ts-tema, ts-botones,
                             ts-proximo, ts-reloj (Rincón por defecto), ts-perfil,
-                            ts-sistema, ts-contrasena, ts-app (lanzador de la app), ts-abrir (abre lo de
+                            ts-sistema, ts-contrasena, ts-actualizar,
+                            ts-app (lanzador de la app), ts-abrir (abre lo de
                             ~/Estudio o una web), ts-progreso (cómo va, para Claude; solo lee),
                             ts-video (monta y revisa los vídeos de /video)
 claude/                     CLAUDE.md (plantilla: incluye claude/persona.md), app/CLAUDE.md
@@ -538,7 +540,7 @@ nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
   lo guardado e instala `anterior/base`, sin necesitar internet. `volver` hace
   lo mismo a mano. Registro: `cache/actualizar.log`.
 - `datos/actualizacion-a-medias` existe desde que empieza un instalador hasta
-  que uno acaba bien (lleva su PID; `install.sh` a mano la pone al cambiar de
+  que uno acaba bien (lleva su PID y la versión; `install.sh` a mano la pone al cambiar de
   versión). Eso, o que la base y `datos/version` no coincidan, es lo que dice si
   hay que repetir o volver (`mezclada`), y entonces `anterior/` no se toca. La
   fase de `actualizacion.json` es solo para enseñarla.
@@ -547,6 +549,26 @@ nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
   esa opción: la usa la versión que ya está instalada.
 - `install.sh` a mano toma el mismo candado (`datos/actualizar.lock`). El origen
   y la copia del perfil se apuntan juntos y solo si la instalación acaba bien.
+- `ventanita` (la abre el Gestor) enseña las novedades con `ts-dialogo opciones`
+  y lanza lo que se elija; `al-abrir` lo llama `ts-estudio` antes de Zellij:
+  espera a la que esté en marcha y, con `datos/actualizar` = `solo`, instala la
+  pendiente si `install.sh --faltan` no sale con 10 (haría falta la contraseña).
+  Una que ya falló no se repite sola, y sin internet no insiste en una hora. Los
+  avisos, con `ts-notificar`. `ts-estudio` apunta en `estado/sesion-version` con
+  qué versión se abrió la sesión: si ya es otra, no hay ⏳ ni otra ventana (`zellij
+  action list-clients`), la monta de nuevo. Al acabar una actualización, sin
+  ventana no se reinicia: ya lo hará eso al abrir.
+- Las notas de GitHub no van firmadas: `estado` (que lee Claude) no las da y la
+  ventanita les quita formato y enlaces.
+- En el Gestor (`hooks/actualizar.tsx`, terminal y app): llama a `mirar` al
+  empezar y cada hora, y a `estado` cada minuto (cada 5 s si está en marcha). Solo
+  sale si hay algo que decir; si la versión instalada no es la del principio de la
+  sesión, falta reiniciar. En Windows, nada.
+- **Publicar una versión**: quitar «(en preparación)» del CHANGELOG y, con `main`
+  en verde, `tools/publicar-version.sh preparar` (firma: pide la contraseña, en
+  una terminal), `… beta` y, cuando esté probada, `… estable X.Y.Z`. Las notas son
+  su apartado del CHANGELOG: la ventanita enseña lo que va en negrita al principio
+  de cada punto, hasta «Para perfiles».
 - La clave privada nunca va en el repositorio ni en GitHub. Para cambiarla, la
   pública nueva se añade a `lib/firmantes` en una versión firmada con la vieja.
 - Pruebas: `python3 -I tools/pruebas/actualizar.py` y, sobre un HOME ya

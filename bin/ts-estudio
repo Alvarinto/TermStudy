@@ -8,14 +8,31 @@ source "$HOME/.local/share/termstudy/lib/entorno.sh"
 mkdir -p "$HOME/Estudio"
 cd "$HOME/Estudio"
 
+# Una actualización en marcha, o la pendiente si se eligió que se instale sola.
+# Si cambia la versión, se sigue con el ts-estudio nuevo.
+version="$(cat "$TS/datos/version" 2>/dev/null)"
+ts-actualizar al-abrir || true
+if [[ "$(cat "$TS/datos/version" 2>/dev/null)" != "$version" && -z "${TS_YA_ACTUALIZADO:-}" ]]; then
+    TS_YA_ACTUALIZADO=1 exec "$TS/bin/ts-estudio"
+fi
+unset TS_YA_ACTUALIZADO
+
 SESION="estudio"
+# La versión con la que se abrió la sesión: si ya es otra, se monta de nuevo
+# (salvo que haya un Claude trabajando o ya esté abierta en otra ventana).
+SESION_VERSION="$TS/estado/sesion-version"
+version="$(cat "$TS/datos/version" 2>/dev/null)"
 estado="$(zellij list-sessions --no-formatting 2>/dev/null | grep -E "^$SESION( |$)" || true)"
 
 if [[ -n "$estado" && "$estado" != *EXITED* ]]; then
     tocan="$(ts-layout --nombres 2>/dev/null | LC_ALL=C sort)"
-    hay="$(zellij --session "$SESION" action query-tab-names 2>/dev/null \
+    pestanas="$(zellij --session "$SESION" action query-tab-names 2>/dev/null)"
+    al_dia=1
+    if [[ "$(cat "$SESION_VERSION" 2>/dev/null)" != "$version" && "$pestanas" != *⏳* \
+        && -z "$(zellij --session "$SESION" action list-clients 2>/dev/null | tail -n +2)" ]]; then al_dia=0; fi
+    hay="$(printf '%s\n' "$pestanas" \
         | sed 's/ [⏳✅]$//' | LC_ALL=C sort)"
-    if [[ -z "$tocan" || "$tocan" == "$hay" ]]; then
+    if [[ $al_dia == 1 && ( -z "$tocan" || "$tocan" == "$hay" ) ]]; then
         exec zellij attach "$SESION"
     fi
     zellij kill-session "$SESION" >/dev/null 2>&1
@@ -29,6 +46,7 @@ fi
 
 # Layout con las asignaturas actuales; si fallara, la plantilla sin ellas.
 layout="$(ts-layout 2>/dev/null)" || layout="estudio"
+mkdir -p "${SESION_VERSION%/*}" && printf '%s\n' "$version" > "$SESION_VERSION"
 # Ojo: con --session, "--layout" añadiría pestañas a una sesión existente;
 # --new-session-with-layout siempre crea una nueva.
 exec zellij --session "$SESION" --new-session-with-layout "$layout"

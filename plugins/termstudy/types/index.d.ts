@@ -31,6 +31,16 @@ export type GestorBoton = {
 /** Un tema del selector 🎨 de la app (de temas.json). */
 export type GestorTemaInfo = { id: string; nombre: string }
 
+/** Cómo están las actualizaciones (ts-actualizar estado). */
+export type GestorActualizacion = {
+  /** La versión nueva que se puede instalar, o ''. */
+  nueva: string
+  /** Qué enseña el Gestor: nada, actualizando, a medias o falta reiniciar. */
+  situacion: '' | 'en-curso' | 'a-medias' | 'reiniciar'
+  /** Se instala sola al abrir el Estudio. */
+  sola: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'termstudy': {
@@ -54,6 +64,7 @@ declare module 'claude-code' {
       /** Solo en la app: los temas del panel 🎨 y el elegido. */
       temas: GestorTemaInfo[]
       temaActual: string
+      actualizacion: GestorActualizacion
     }
   }
 }

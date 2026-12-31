@@ -159,11 +159,25 @@ mano también se puede: `tools/nuevo-perfil`, edita `perfil/perfil.toml` y
 
 ## Actualizar
 
+**En Linux, desde el propio Estudio**: cuando hay una versión nueva, sale
+**🔄 Actualizar** en el Gestor. Enseña las novedades, la instala mientras
+sigues estudiando y, si algo falla, deja la que tenías. En **➕ Más → 🔄
+Actualizar solo** se puede hacer que se instale al abrir.
+
+- Mira en GitHub una vez al día, sin enviar nada tuyo. Para que no mire:
+  `ts-actualizar modo no`.
+- Solo instala versiones firmadas con la clave de
+  [`lib/firmantes`](lib/firmantes).
+- `ts-actualizar volver` reinstala la anterior, y `ts-actualizar canal beta`
+  ofrece también las de prueba.
+
+**A mano** (la primera vez, si tienes la 0.5 o anterior):
+
 ```bash
 git pull && bash install.sh
 ```
 
-En Windows: cierra el Estudio, descarga el ZIP nuevo y repite la instalación.
+**En Windows**: cierra el Estudio, descarga el ZIP nuevo y repite la instalación.
 
 Recuerda el perfil, el terminal, dónde lo usas (terminal, app o las dos) y el
 tema elegido; no borra ni pisa nada tuyo (lo que ya no se usa va a

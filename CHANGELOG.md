@@ -6,10 +6,13 @@ mayor solo sube cuando cambia el esquema del perfil (y entonces se migra solo).
 
 ## 0.6.0 (en preparación)
 
-- **Actualizar sin volver a descargar nada a mano** (Linux): `ts-actualizar`
-  mira una vez al día si hay versión nueva, sin enviar nada tuyo, y la instala
-  cuando se lo pides. Solo acepta versiones firmadas y, si algo falla, deja la
-  que tenías, aunque te quedes sin internet. No descarga lo que no ha cambiado.
+- **Botón 🔄 Actualizar en el Gestor** (Linux): el Estudio mira una vez al día si
+  hay versión nueva, sin enviar nada tuyo, y te enseña las novedades. Se instala
+  mientras sigues estudiando y se reinicia cuando Claude termina.
+- **Si una actualización falla, se queda la versión que tenías**, aunque te
+  quedes sin internet. Solo se instalan versiones firmadas.
+- **Actualizar solo** (opcional, en «➕ Más»): las versiones nuevas se instalan
+  al abrir el Estudio.
 - **Tu perfil, a salvo**: el instalador guarda una copia. Antes, si borrabas la
   carpeta desde la que lo instalaste, la siguiente instalación ponía el perfil
   neutro sin avisar. Ahora usa la copia y, si no la hay, se para y lo dice.

@@ -72,6 +72,24 @@ permiso para cambiar cosas del sistema. Por eso te pide la **contraseña**.
   notificaciones) si lo tienes instalado.
 <!-- fin -->
 
+## Actualizar el Estudio
+
+El Estudio mira una vez al día si hay una versión nueva (no envía nada tuyo).
+Si la hay, en el Gestor sale el botón **🔄 Actualizar**:
+
+- Al pulsarlo ves las novedades y eliges **Actualizar ahora**, **Saltar esta**
+  o **Luego**.
+- Tarda un par de minutos y puedes seguir estudiando. Al acabar, el Estudio se
+  reinicia solo cuando Claude no esté a medias de nada, y cada conversación
+  sigue donde estaba.
+- Tus apuntes, tu progreso, tu tema y tu perfil **no cambian**. Si algo falla,
+  se queda la versión que tenías.
+- Si alguna vez sale **🔧 Arreglar la actualización** (por ejemplo, se apagó el
+  ordenador a mitad), púlsalo: se repite o se vuelve a la anterior.
+- ¿Prefieres no estar pendiente? **➕ Más → 🔄 Actualizar solo**: las versiones
+  nuevas se instalan al abrir el Estudio en el terminal. Si alguna necesita tu
+  contraseña, espera a que pulses el botón.
+
 ## Aspecto
 
 - **Modo claro u oscuro**: en los ajustes de tu escritorio ({{ESCRITORIO}}).

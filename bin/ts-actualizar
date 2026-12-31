@@ -11,7 +11,16 @@
                                   cuando ningún Claude esté trabajando. Va fuera
                                   de la sesión de Zellij, salvo con --aqui.
   ts-actualizar saltar VERSIÓN    no avisar más de esa versión
-  ts-actualizar volver [--aqui]   reinstala la versión anterior
+  ts-actualizar volver [--reiniciar] [--aqui]   reinstala la versión anterior
+  ts-actualizar ventanita         las novedades y qué hacer, con botones (lo
+                                  abre el Gestor)
+  ts-actualizar modo [aviso|solo|no]   «aviso» (de serie): mira sola y espera al
+                                  botón; «solo»: además se instala al abrir el
+                                  Estudio, si no hace falta la contraseña;
+                                  «no»: ni mira
+  ts-actualizar al-abrir          lo que toca antes de abrir el Estudio
+                                  (ts-estudio): esperar a la que esté en marcha
+                                  o, en modo «solo», instalar la pendiente
   ts-actualizar canal [estable|beta]   qué versiones se ofrecen («beta»:
                                   también las que GitHub marca como pre-release)
 
@@ -24,8 +33,8 @@ fuentes y ajustes de Claude). Así se puede volver sin internet.
 
 En datos/: novedad.json (lo que se vio en GitHub), actualizacion.json (cómo va),
 actualizacion-a-medias (existe desde que empieza el instalador hasta que uno
-acaba bien), version-saltada, canal, y actualizar con «no» para que no mire
-sola. El registro de la instalación queda en cache/actualizar.log.
+acaba bien), version-saltada, canal y actualizar (el modo). El registro de la
+instalación queda en cache/actualizar.log.
 """
 
 import contextlib
@@ -67,10 +76,18 @@ MAX_ZIP, MAX_EXTRAIDO = 100 * 1024**2, 500 * 1024**2
 ESPACIO_LIBRE, ESPACIO_TEMPORAL = 1024**3, 300 * 1024**2
 ESPERA_INSTALADOR = HORA
 ESPERA_CLAUDE = 15 * 60
+ESPERA_ABRIR = 3 * 60
+ESPERA_VENTANITA = 9 * 60   # el Gestor espera como mucho 10 min a un programa
+EN_CURSO = ("mirando", "bajando", "instalando", "volviendo", "esperando")
+FALTAN_PROGRAMAS = 10   # código de salida de «install.sh --faltan»
 
 
 class Fallo(Exception):
     """Algo que se le cuenta a la persona tal cual."""
+
+
+class SinRed(Fallo):
+    """No es culpa de la versión: se puede volver a intentar."""
 
 
 # ── Utilidades ──────────────────────────────────────────────────────────
@@ -119,6 +136,11 @@ def canal() -> str:
     return "beta" if leer(DATOS / "canal") == "beta" else "estable"
 
 
+def modo() -> str:
+    m = leer(DATOS / "actualizar")
+    return m if m in ("solo", "no") else "aviso"
+
+
 def mezclada() -> bool:
     """¿Quedó una instalación a medias, de aquí o hecha a mano?"""
     base, version = version_de(BASE), instalada()
@@ -150,8 +172,19 @@ def candado():
         yield
 
 
+def apuntar_a_medias(quien: str, version: str = "") -> None:
+    """Quién está instalando (su PID) y qué versión; al volver atrás, la que se deja."""
+    escribir(A_MEDIAS, f"{quien} {version or intentada()}\n")
+
+
+def intentada() -> str:
+    """La versión que se quedó a medias, si se sabe."""
+    resto = leer(A_MEDIAS).split()
+    return resto[1] if len(resto) > 1 and partes(resto[1]) else ""
+
+
 def instalador_suelto() -> bool:
-    pid = leer(A_MEDIAS)
+    pid = (leer(A_MEDIAS).split() or [""])[0]
     try:
         return pid.isdigit() and b"--actualizar" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
     except OSError:
@@ -207,12 +240,15 @@ def mirar(ahora: bool = False) -> None:
         return 0 <= momento - int(antes.get(clave) or 0) < tope
 
     if not ahora:
-        if leer(DATOS / "actualizar") == "no":
+        if modo() == "no":
             return
         if antes.get("canal") == canal() and hace_menos("mirado", DIA):
             return
         if hace_menos("intentado", HORA):
             return
+        # Antes de preguntar: al abrir el Estudio miran a la vez todas las pestañas.
+        antes["intentado"] = momento
+        escribir(NOVEDAD, json.dumps(antes, ensure_ascii=False))
     try:
         with abrir(f"{API}?per_page=30", 10) as r:
             versiones = json.loads(r.read(10 * 1024**2))
@@ -222,7 +258,7 @@ def mirar(ahora: bool = False) -> None:
     except (OSError, http.client.HTTPException, ValueError, AttributeError, TypeError) as e:
         escribir(NOVEDAD, json.dumps({**antes, "intentado": momento}, ensure_ascii=False))
         if ahora:
-            raise Fallo("No he podido mirar si hay versión nueva: comprueba que tienes internet "
+            raise SinRed("No he podido mirar si hay versión nueva: comprueba que tienes internet "
                         "y prueba dentro de un rato.") from e
         return
     escribir(NOVEDAD, json.dumps({"mirado": momento, "canal": canal(), "nueva": nueva},
@@ -231,6 +267,8 @@ def mirar(ahora: bool = False) -> None:
 
 def pendiente(con_saltada: bool = False) -> dict | None:
     """La versión vista en GitHub, si es más nueva que la instalada."""
+    if modo() == "no" and not con_saltada:
+        return None
     visto = leer_json(NOVEDAD)
     nueva = visto.get("nueva")
     if not isinstance(nueva, dict) or (nueva.get("beta") and canal() != "beta"):
@@ -255,10 +293,10 @@ def bajar(url: str, destino: Path, tope: int) -> None:
                     raise Fallo("La descarga es mucho más grande de lo normal: no la instalo.")
                 f.write(trozo)
     except (OSError, http.client.HTTPException) as e:
-        raise Fallo("No he podido descargar la versión nueva: comprueba que tienes internet "
+        raise SinRed("No he podido descargar la versión nueva: comprueba que tienes internet "
                     "y prueba dentro de un rato.") from e
     if esperado and hecho != int(esperado):
-        raise Fallo("La descarga se ha cortado a medias. Prueba otra vez.")
+        raise SinRed("La descarga se ha cortado a medias. Prueba otra vez.")
 
 
 def comprobar_firma(archivo: Path, firma: Path) -> None:
@@ -314,7 +352,8 @@ def instalador(base: Path, descargas: Path) -> bool:
     orden = ["bash", str(base / "install.sh"), "--actualizar"]
     if os.environ.get("TS_ACTUALIZAR_PRUEBA") == "1":
         orden.append("--prueba")
-    escribir(A_MEDIAS, "empezando")   # desde aquí, si se corta, hay que repetir o volver
+    version = "" if base == ANTERIOR / "base" else version_de(base)
+    apuntar_a_medias("empezando", version)   # desde aquí, si se corta, hay que repetir o volver
     with open(REGISTRO, "ab") as log:
         log.write(f"\n══ {time.strftime('%F %T')} · {version_de(base)} ══\n".encode())
         log.flush()
@@ -322,7 +361,7 @@ def instalador(base: Path, descargas: Path) -> bool:
         p = subprocess.Popen(orden, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                              env=env, cwd=HOME, start_new_session=True)
         try:
-            escribir(A_MEDIAS, str(p.pid))
+            apuntar_a_medias(str(p.pid), version)
             codigo = p.wait(timeout=ESPERA_INSTALADOR)
         except BaseException as e:   # también Ctrl+C o que se cierre la sesión
             with contextlib.suppress(ProcessLookupError):
@@ -392,7 +431,7 @@ def reponer_anterior(descargas: Path) -> bool:
     """Deja la versión de anterior/: primero lo que tenía instalado, para que su
     instalador no tenga que descargarlo, y después ella."""
     try:
-        escribir(A_MEDIAS, "volviendo")
+        apuntar_a_medias("volviendo", intentada() or instalada())
         elegido = {k: v for k, v in leer_json(AJUSTES).items() if k in ("model", "effortLevel")}
         if AJUSTES.is_file():
             copiar(AJUSTES, TS / "copias" / time.strftime("%Y%m%d-%H%M%S-volver") / "settings.json")
@@ -436,7 +475,19 @@ def taller():
         shutil.rmtree(carpeta, ignore_errors=True)
 
 
-def actualizar() -> str:
+def comprobar_programas(base: Path) -> None:
+    """Sin nadie delante no se puede pedir la contraseña."""
+    r = subprocess.run(["bash", str(base / "install.sh"), "--actualizar", "--faltan"],
+                       stdin=subprocess.DEVNULL, capture_output=True, cwd=HOME, check=False)
+    if r.returncode == FALTAN_PROGRAMAS:
+        raise Fallo(f"La {version_de(base)} necesita instalar algún programa, y para eso hace falta tu "
+                    "contraseña: pulsa «Actualizar» en el Gestor cuando te venga bien.")
+    if r.returncode != 0:
+        raise Fallo(f"No he podido preparar la {version_de(base)} para instalarla sola: pulsa «Actualizar» "
+                    "en el Gestor. No se ha cambiado nada.")
+
+
+def actualizar(sin_contrasena: bool = False) -> str:
     """Descarga, comprueba e instala. Devuelve la versión instalada («» si ya
     estaba al día)."""
     version = ""
@@ -446,7 +497,8 @@ def actualizar() -> str:
         nueva = pendiente(con_saltada=True)
         if nueva is None:
             if mezclada():   # la que se cortó ya no está publicada, o se hizo a mano
-                return volver(saltarla=False)
+                # Si lo que se cortó era una vuelta, la que se dejaba sigue sin quererse.
+                return volver(saltarla=intentada() == instalada())
             marcar("")
             return ""
         version = nueva["version"]
@@ -466,11 +518,21 @@ def actualizar() -> str:
             if version_de(base) != version:
                 raise Fallo("La versión descargada no es la que se anunciaba: no la instalo.")
             comprobar_perfil(base)
+            if sin_contrasena:
+                comprobar_programas(base)
+                os.environ["TS_SIN_CONTRASENA"] = "1"
             guardar_anterior()
             marcar("instalando", version)
             REGISTRO.unlink(missing_ok=True)
             if not instalador(base, carpeta / "descargas"):
                 volver_atras(version, carpeta / "descargas")
+    except SinRed as e:
+        if sin_contrasena:   # iba sola: ni se cuenta como fallo ni se insiste en un rato
+            escribir(NOVEDAD, json.dumps({**leer_json(NOVEDAD), "intentado": int(time.time())}, ensure_ascii=False))
+            marcar("")
+        else:
+            marcar("fallida", version, str(e))
+        raise
     except Fallo as e:
         if leer_json(MARCHA).get("fase") not in ("fallida", "rota"):
             marcar("fallida", version, str(e))
@@ -506,15 +568,17 @@ def volver(saltarla: bool = True) -> str:
     if not anterior or (anterior == actual and not mezclada()):
         raise Fallo("No hay ninguna versión anterior a la que volver.")
     comprobar_perfil(ANTERIOR / "base")
-    marcar("volviendo", anterior)
+    # La que se deja: la instalada o, si se cortó, la que se estaba poniendo.
+    dejada = max(actual, intentada(), key=partes)
+    marcar("volviendo", dejada)
     with taller() as carpeta:
         bien = reponer_anterior(carpeta / "descargas")
     if not bien:
         mensaje = f"No he podido volver a la {anterior}. Lo que ha pasado está en {REGISTRO}"
-        marcar("rota", anterior, mensaje)
+        marcar("rota", dejada, mensaje)
         raise Fallo(mensaje)
-    if saltarla and partes(actual) > partes(anterior):
-        escribir(DATOS / "version-saltada", actual + "\n")   # que no la ofrezca otra vez
+    if saltarla and partes(dejada) > partes(anterior):
+        escribir(DATOS / "version-saltada", dejada + "\n")   # que no la ofrezca otra vez
     marcar("hecha", anterior)
     return anterior
 
@@ -535,6 +599,12 @@ def estudio_abierto() -> bool:
                for s in zellij("list-sessions", "--no-formatting").splitlines())
 
 
+def con_ventana() -> bool:
+    """¿Hay alguna ventana en la sesión? (cerrarla solo la desengancha)"""
+    lineas = zellij("--session", "estudio", "action", "list-clients").splitlines()
+    return len(lineas) != 1   # la primera es la cabecera; sin respuesta, se supone que sí
+
+
 def reiniciar(version: str) -> None:
     """Reabre el Estudio cuando ningún Claude esté a medias (⏳ en su pestaña)."""
     if not estudio_abierto():
@@ -548,7 +618,125 @@ def reiniciar(version: str) -> None:
             return
         time.sleep(3)
     marcar("hecha", version)
+    # Sin ventana no se abre una: ts-estudio monta la sesión nueva al volver.
+    if not estudio_abierto() or not con_ventana():
+        return
     subprocess.run([str(TS / "bin/ts-reiniciar")], check=False)
+
+
+# ── Con la persona ──────────────────────────────────────────────────────
+
+def notificar(titulo: str, texto: str) -> None:
+    """Aviso del escritorio, si nadie está viendo lo que se escribe aquí."""
+    if not sys.stdout.isatty():
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run([str(TS / "bin/ts-notificar"), titulo, texto], timeout=10, check=False)
+
+
+def dialogo(titulo: str, texto: str, *botones: str) -> int:
+    """0, 1 o 2: el botón pulsado (el último, también si se cierra)."""
+    p = subprocess.Popen([str(TS / "bin/ts-dialogo"), "opciones", titulo, texto, *botones], start_new_session=True)
+    try:
+        codigo = p.wait(timeout=ESPERA_VENTANITA)
+    except BaseException as e:   # que no se quede en pantalla sin nadie detrás
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        if not isinstance(e, subprocess.TimeoutExpired):
+            raise
+        return 2
+    if codigo == 3:
+        raise Fallo("No hay con qué abrir ventanitas en este escritorio.")
+    return codigo if codigo in (0, 1) else 2
+
+
+@contextlib.contextmanager
+def una_ventanita():
+    """Con doble clic o desde dos pestañas, una sola (da False si ya hay otra)."""
+    import fcntl
+    with open(DATOS / "ventanita.lock", "w", encoding="utf-8") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
+def resumir(notas: str) -> str:
+    """Las novedades en pocas líneas: de cada punto, lo que va en negrita o su
+    primera frase. Sin nada que la ventanita pueda tomar por formato ni enlaces: el
+    texto viene de GitHub y no va firmado."""
+    notas = re.sub(r"\S*(?://|www\.)\S+", "", notas)
+    notas = re.split(r"^#+ *Para perfiles", notas, maxsplit=1, flags=re.M)[0]
+    puntos = [" ".join(p.split()) for p in re.findall(r"^[-*] +(.+(?:\n(?![-*#] ?|\n).+)*)", notas, re.M)]
+    cortos = []
+    for p in puntos:
+        m = re.match(r"\*\*(.+?)\*\*", p)
+        corto = m.group(1) if m else re.split(r"(?<=[.:]) ", p)[0]
+        cortos.append("• " + corto.rstrip(".:")[:110])
+    texto = "\n".join(cortos[:8] + (["• …"] if len(cortos) > 8 else []))
+    return texto.replace("`", "").replace("*", "").translate(
+        {ord("<"): "‹", ord(">"): "›", ord("&"): "y", ord("\\"): "/"})
+
+
+def ventanita() -> None:
+    e = estado()
+    if e["fase"] in EN_CURSO:
+        raise Fallo("Ya se está actualizando.")
+    if e["fase"] in ("a-medias", "rota"):
+        recuperar_anterior()
+        anterior = version_de(ANTERIOR / "base")
+        texto = ("La última actualización se quedó a medias. Tus apuntes y tu progreso están bien.\n\n"
+                 "Lo normal es que baste con repetirla.")
+        if not anterior:
+            raise Fallo("La última instalación se quedó a medias: repítela como la hiciste.")
+        r = dialogo("Arreglar la actualización", texto, "Repetirla", f"Volver a la {anterior}", "Luego")
+        if r < 2:
+            fuera_de_la_sesion(("instalar", "volver")[r], "--reiniciar")
+        return
+    nueva = pendiente()
+    if nueva is None:
+        raise Fallo("Ya tienes la última versión.")
+    version = nueva["version"]
+    texto = f"Hay una versión nueva del Estudio: la {version} (tienes la {instalada()}).\n\n"
+    if resumen := resumir(str(nueva.get("notas") or "")):
+        texto += f"{resumen}\n\n"
+    if e["fase"] == "fallida" and e["version"] == version and e["mensaje"]:
+        texto += "La última vez no se pudo instalar.\n\n"
+    texto += ("Tarda un par de minutos y puedes seguir estudiando. Al acabar, el Estudio se reinicia "
+              "solo cuando Claude no esté a medias de nada. Tus apuntes no se tocan.")
+    r = dialogo("Actualizar el Estudio", texto, "Actualizar ahora", "Saltar esta", "Luego")
+    if r == 0:
+        fuera_de_la_sesion("instalar", "--reiniciar")
+    elif r == 1:
+        escribir(DATOS / "version-saltada", version + "\n")
+
+
+def al_abrir() -> None:
+    """Antes de abrir el Estudio. La instalación va aparte: si se cierra la
+    ventana mientras tanto, sigue sola."""
+    if not en_marcha():
+        nueva = pendiente()
+        marcha = leer_json(MARCHA)
+        ya_fallo = nueva and marcha.get("fase") == "fallida" and marcha.get("version") == nueva["version"]
+        hace = time.time() - int(leer_json(NOVEDAD).get("intentado") or 0)
+        if modo() != "solo" or nueva is None or ya_fallo or mezclada() or 0 <= hace < HORA:
+            return
+        print(f"\n  🔄 Actualizando el Estudio a la {nueva['version']}. Se abrirá solo al acabar…", flush=True)
+        fuera_de_la_sesion("instalar", "--sin-contrasena")
+    elif not falta_instalar():
+        return
+    else:
+        print("\n  🔄 El Estudio se está actualizando. Se abrirá solo al acabar…", flush=True)
+    limite = time.monotonic() + ESPERA_ABRIR
+    while en_marcha() and falta_instalar() and time.monotonic() < limite:
+        time.sleep(0.5)
+
+
+def falta_instalar() -> bool:
+    """Lo que está en marcha, ¿aún instala, o solo espera para reiniciar?"""
+    return leer_json(MARCHA).get("fase") not in ("esperando", "hecha")
 
 
 # ── Órdenes ─────────────────────────────────────────────────────────────
@@ -558,6 +746,7 @@ def fuera_de_la_sesion(*orden: str) -> None:
     lanzó, un hijo suyo moriría a mitad de la instalación."""
     if en_marcha():
         raise Fallo("Ya hay una actualización en marcha.")
+    antes = leer(MARCHA)
     yo = [sys.executable, str(TS / "bin/ts-actualizar"), *orden, "--aqui"]
     # La ventanita de la contraseña necesita saber en qué escritorio está.
     pasar = [f"--setenv={v}={os.environ[v]}" for v in
@@ -574,7 +763,12 @@ def fuera_de_la_sesion(*orden: str) -> None:
     if not lanzado:   # sin systemd: al menos, en su propia sesión
         subprocess.Popen(yo, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, cwd=HOME, start_new_session=True)
-    print("En marcha: puedes seguir estudiando. Cómo va: ts-actualizar estado")
+    for _ in range(50):   # hasta que apunta cómo va: el Gestor lo mira justo después
+        if leer(MARCHA) != antes:
+            break
+        time.sleep(0.1)
+    if orden[-1] != "--sin-contrasena":
+        print("En marcha: puedes seguir estudiando. Cómo va: ts-actualizar estado")
 
 
 def estado() -> dict:
@@ -586,11 +780,11 @@ def estado() -> dict:
         # había cambiado nada; después, hay que repetirla o volver.
         if mezclada():
             fase = "rota" if fase == "rota" else "a-medias"
-        elif fase in ("mirando", "bajando", "instalando", "volviendo", "esperando", "rota"):
+        elif fase in (*EN_CURSO, "rota"):
             fase = ""
     nueva = pendiente()
-    return {"instalada": instalada(), "canal": canal(),
-            "nueva": {k: nueva.get(k) for k in ("version", "beta", "notas")} if nueva else None,
+    return {"instalada": instalada(), "canal": canal(), "modo": modo(),
+            "nueva": {k: nueva.get(k) for k in ("version", "beta")} if nueva else None,
             "fase": fase, "version": marcha.get("version", ""), "mensaje": marcha.get("mensaje", "")}
 
 
@@ -604,27 +798,43 @@ def main() -> int:
                     "y haz doble clic en «Instalar TermStudy.cmd».")
     if orden == "mirar" and opciones <= {"--ahora"} and not valores:
         mirar("--ahora" in opciones)
-        if nueva := pendiente():
+        if nueva := pendiente(con_saltada="--ahora" in opciones):
             print(f"Hay una versión nueva: {nueva['version']} (tienes la {instalada()}).")
         elif "--ahora" in opciones:
             print("Ya tienes la última versión.")
     elif orden == "estado" and not resto:
         print(json.dumps(estado(), ensure_ascii=False, indent=2))
-    elif orden == "instalar" and opciones <= {"--reiniciar", "--aqui"} and not valores:
+    elif orden == "instalar" and opciones <= {"--reiniciar", "--aqui", "--sin-contrasena"} and not valores:
         if not aqui:
             fuera_de_la_sesion(orden, *opciones)
             return 0
-        with candado():
-            version = actualizar()
+        with candado(), contando("--sin-contrasena" in opciones):
+            version = actualizar("--sin-contrasena" in opciones)
+            if version:
+                notificar("Estudio actualizado", f"Ya tienes la {version}.")
             print(f"✓ Tu Estudio está en la versión {version}." if version else "Ya tienes la última versión.")
             if version and "--reiniciar" in opciones:
                 reiniciar(version)
-    elif orden == "volver" and opciones <= {"--aqui"} and not valores:
+    elif orden == "volver" and opciones <= {"--reiniciar", "--aqui"} and not valores:
         if not aqui:
-            fuera_de_la_sesion(orden)
+            fuera_de_la_sesion(orden, *opciones)
             return 0
-        with candado():
-            print(f"✓ Has vuelto a la {volver()}. Falta reiniciar el Estudio: ts-reiniciar")
+        with candado(), contando():
+            version = volver()
+            notificar("Estudio arreglado", f"Has vuelto a la {version}.")
+            print(f"✓ Has vuelto a la {version}.")
+            if "--reiniciar" in opciones:
+                reiniciar(version)
+    elif orden == "ventanita" and not resto:
+        with una_ventanita() as sola:
+            if sola:
+                ventanita()
+    elif orden == "al-abrir" and not resto:
+        al_abrir()
+    elif orden == "modo" and not opciones and (not valores or valores in (["aviso"], ["solo"], ["no"])):
+        if valores:
+            escribir(DATOS / "actualizar", valores[0] + "\n")
+        print(modo())
     elif orden == "saltar" and len(valores) == 1 and partes(valores[0]) and not opciones:
         escribir(DATOS / "version-saltada", valores[0] + "\n")
     elif orden == "canal" and not opciones and (not valores or valores in (["estable"], ["beta"])):
@@ -635,6 +845,18 @@ def main() -> int:
         print(__doc__, file=sys.stderr)
         return 2
     return 0
+
+
+@contextlib.contextmanager
+def contando(sola: bool = False):
+    """Lo que falle también se avisa en el escritorio: quien lo pidió ya no está
+    mirando."""
+    try:
+        yield
+    except Fallo as e:
+        if not (sola and isinstance(e, SinRed)):
+            notificar("No se ha podido actualizar", str(e))
+        raise
 
 
 def cerrar(numero: int, _) -> None:

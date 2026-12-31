@@ -384,6 +384,8 @@ const ORDENES = [
   ['ts-perfil con variable', 'ts-perfil montar $X', 'next'],
   ['ts-perfil encadenado', 'ts-perfil montar && ls', 'next'],
   ['un programa parecido', 'ts-perfiles x', 'next'],
+  ['ts-actualizar estado', 'ts-actualizar estado', 'allow'],
+  ['ts-actualizar mirar', 'ts-actualizar mirar --ahora', 'allow'],
   ['ts-progreso', 'ts-progreso', 'allow'],
   ['ts-progreso con asignatura entrecomillada', 'ts-progreso "Biología celular" --json', 'allow'],
   ['ts-progreso encadenado', 'ts-progreso; ls', 'next'],
@@ -692,6 +694,25 @@ test('el aviso 📦 de instalar sale aunque haya comillas, versiones, corchetes 
     const r = await comprobar($, 'Bash', { command })
     expect(r.decision, command).toBe('ask')
     expect(r.reason, command).toMatch(/^📦/)
+  }
+})
+
+test('Claude no cambia la versión del Estudio sin que lo acepte la persona', async ($, on) => {
+  motor(on, APP)
+  disco(on)
+  for (const command of [
+    'ts-actualizar instalar',
+    'ts-actualizar volver --aqui',
+    'ts-actualizar "instalar"',
+    'ts-actualizar estado && ts-actualizar instalar --reiniciar',
+    'ts-actualizar $X',
+    'ts-actualizar modo solo',
+    'ts-actualizar al-abrir',
+    '/home/ana/.local/share/termstudy/bin/ts-actualizar instalar',
+  ]) {
+    const r = await comprobar($, 'Bash', { command })
+    expect(r.decision, command).toBe('ask')
+    expect(r.reason, command).toMatch(/^🔄 Claude quiere cambiar la versión/)
   }
 })
 

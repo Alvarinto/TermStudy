@@ -9,7 +9,7 @@
 //   Antes de tocar uno que existe guarda copia en ~/Estudio/.copias/ y, si no
 //   puede, no lo toca;
 // - órdenes: nada de rm, sudo, Remove-Item…; las que escriben o mueven
-//   archivos, las contesta la persona; ts-perfil/ts-tema/ts-sistema/
+//   archivos, las contesta la persona; ts-perfil/ts-tema/ts-sistema/ts-actualizar/
 //   ts-progreso/ts-video con palabras sencillas y sin nada más → sí;
 // - leer (el Estudio y las carpetas del Estudio) y la web → sí;
 // - otras sesiones de la app: ni verlas ni crearlas ni moverlas.
@@ -41,6 +41,8 @@ const ESCRIBE_ORDEN = 'Esta orden puede cambiar tus apuntes sin copia de segurid
 const PROGRAMA_ESTUDIO = 'Programa del Estudio, sin más órdenes encadenadas.'
 const INSTALAR_PERFIL = '📦 Claude quiere instalar lo que habéis preparado para tu Estudio (puede incluir '
   + 'programas). Acepta solo si habéis terminado de prepararlo juntos.'
+const ACTUALIZAR = '🔄 Claude quiere cambiar la versión del Estudio. Acepta solo si se lo has pedido; también '
+  + 'puedes hacerlo tú con el botón del Gestor.'
 const instalarSistema = (resto: string) => `📦 Claude quiere instalar programas en tu equipo: «${resto}». `
   + 'Acepta solo si te lo ha explicado y estás de acuerdo.'
 const ENTRE_SESIONES_MOTIVO = 'En el Estudio cada asignatura es su propia conversación: no se pueden ver, '
@@ -947,6 +949,9 @@ function instalacionPedida(orden: string, ps: boolean, nivel: number): string | 
       if (sub !== undefined && (sub.texto === 'instalar' || sub.texto === 'pip' || dinamica(sub))) {
         return instalarSistema(palabras.slice(i + 1).map(p => p.texto).join(' '))
       }
+    } else if (nombre === 'ts-actualizar') {
+      const sub = palabras[i + 1]
+      if (sub !== undefined && (!/^(estado|mirar)$/.test(sub.texto) || dinamica(sub))) return ACTUALIZAR
     }
   }
   return null
@@ -1006,7 +1011,7 @@ function veredictoDelEstudio(orden: string, ps: boolean): Veredicto | null {
   const palabras = palabrasPlanas(orden.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''), ps)
   const programa = palabras?.[0]
   if (!palabras || programa === undefined || programa.entrecomillada) return null
-  if (!/^ts-(perfil|tema|sistema|progreso|video)$/.test(programa.texto)) return null
+  if (!/^ts-(perfil|tema|sistema|progreso|video|actualizar)$/.test(programa.texto)) return null
   const permitido: Veredicto = { decision: 'allow', reason: PROGRAMA_ESTUDIO }
   if (programa.texto === 'ts-progreso') return permitido  // solo lee; con paréntesis, & y demás no es plana: permiso normal
   const sub = palabras[1]
@@ -1014,6 +1019,10 @@ function veredictoDelEstudio(orden: string, ps: boolean): Veredicto | null {
   if (sub.entrecomillada) return null
   // Solo escribe «✨ Vídeo - ….html» en ~/Estudio, y con copia al rehacer.
   if (programa.texto === 'ts-video') return /^(montar|revisar)$/.test(sub.texto) ? permitido : null
+  // Mirar no cambia nada; instalar o volver, solo si lo dice la persona.
+  if (programa.texto === 'ts-actualizar') {
+    return /^(estado|mirar)$/.test(sub.texto) ? permitido : { decision: 'ask', reason: ACTUALIZAR }
+  }
   const resto = palabras.slice(1).map(p => p.texto).join(' ')
   if (programa.texto === 'ts-perfil') {
     if (sub.texto === 'instalar') return { decision: 'ask', reason: INSTALAR_PERFIL }

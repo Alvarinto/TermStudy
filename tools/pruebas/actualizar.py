@@ -148,6 +148,7 @@ GUION = """#!/usr/bin/env bash
 set -e
 VERSION="%s"
 TS="$HOME/.local/share/termstudy"
+[[ "$2" != --faltan ]] || exit 0
 [[ "$1" == --actualizar && "$2" == --prueba ]]
 echo "$VERSION" >> "$TS/instaladores.txt"
 %s
@@ -203,7 +204,8 @@ def rapidas() -> None:
     e.orden("mirar")
     nueva = e.estado()["nueva"]
     ver("estable: la más alta de verdad, sin betas ni borradores",
-        nueva == {"version": "1.10.0", "beta": False, "notas": "Novedades de la 1.10.0"}, nueva)
+        nueva == {"version": "1.10.0", "beta": False}, nueva)
+    ver("lo que escriban en GitHub no llega a Claude por «estado»", "Novedades" not in e.orden("estado").stdout)
     ver("a GitHub no va nada de la persona", all(
         "User-Agent: TermStudy" in c and str(e.home) not in c and "ookie" not in c for _, c in GitHub.pedidos),
         GitHub.pedidos)
@@ -233,6 +235,8 @@ def rapidas() -> None:
     publicar("1.1.0", paquete("1.1.0"))
     e.orden("mirar")
     ver("apagado: no mira", not GitHub.pedidos, GitHub.pedidos)
+    r = e.orden("mirar", "--ahora")
+    ver("… salvo que se pida, y el botón no sale", "1.1.0" in r.stdout and e.estado()["nueva"] is None, r)
 
     e = nuevo()
     sin_red = "http://127.0.0.1:9/api/"
@@ -377,11 +381,11 @@ echo '{"model": "opus", "hooks": ["viejo", "nuevo"]}' > "$TS/claude/settings.jso
         publicar("1.1.0", paquete("1.1.0", "for i in {1..40}; do sleep 0.1; done"))
         p = e.lanzar("instalar", "--aqui")
         marca, limite = e.datos / "actualizacion-a-medias", time.monotonic() + 20
-        while time.monotonic() < limite and not (marca.exists() and marca.read_text().isdigit()):
+        while time.monotonic() < limite and not (marca.exists() and marca.read_text().split()[0].isdigit()):
             time.sleep(0.05)
         p.send_signal(como)
         p.communicate()
-        return e, int(marca.read_text())
+        return e, int(marca.read_text().split()[0])
 
     e, pid = matar(signal.SIGTERM)
     ver("si lo cierran, cierra también el instalador", not Path(f"/proc/{pid}").exists()
@@ -416,7 +420,318 @@ echo '{"model": "opus", "hooks": ["viejo", "nuevo"]}' > "$TS/claude/settings.jso
         and "Ya hay" in r2.stderr and e.version() == "1.0.0", (r, r2))
     ver("y el instalador a mano también espera su turno", r3.returncode == 1
         and "ya se está instalando" in r3.stderr, r3)
+    con_la_persona()
     funciones()
+    publicacion()
+
+
+def con_la_persona() -> None:
+    """La ventanita, los avisos y la actualización al abrir."""
+    def preparado(pulsa: int = 2, guion: str = "") -> Estudio:
+        e = nuevo()
+        for nombre, sale in (("ts-dialogo", pulsa), ("ts-notificar", 0), ("ts-reiniciar", 0)):
+            f = e.ts / "bin" / nombre
+            f.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "${{@:-sin nada}}" >> "{e.ts}/{nombre}.txt"\nexit {sale}\n')
+            f.chmod(0o755)
+        publicar("1.1.0", paquete("1.1.0", guion))
+        GitHub.versiones[-1]["body"] = NOTAS
+        e.orden("mirar")
+        return e
+
+    def dicho(e: Estudio, nombre: str) -> str:
+        f = e.ts / f"{nombre}.txt"
+        return f.read_text() if f.exists() else ""
+
+    def acabar(e: Estudio) -> str:
+        limite = time.monotonic() + 20
+        while time.monotonic() < limite and (e.estado()["fase"] not in ("hecha", "fallida")):
+            time.sleep(0.1)
+        time.sleep(0.3)   # el aviso va justo después
+        return e.estado()["fase"]
+
+    e = preparado(pulsa=0)
+    r = e.orden("ventanita")
+    fase, d = acabar(e), dicho(e, "ts-dialogo")
+    ver("ventanita: las novedades, cortas y sin nada que parezca formato", all(x in d for x in (
+        "1.1.0", "• Los PDF se abren solos", "• Vídeos con índice\n", "• Arreglado el ‹b›reloj‹/b› y más\n",
+        "Actualizar ahora", "Saltar esta", "Luego")) and "malo.com" not in d and "Para perfiles" not in d and "clave" not in d
+        and not any(c in d for c in "<>&*`"), d)
+    ver("… «Actualizar ahora» la instala y avisa al acabar", r.returncode == 0 and fase == "hecha"
+        and e.version() == "1.1.0" and "Ya tienes la 1.1.0" in dicho(e, "ts-notificar"), (r, e.estado()))
+    e = preparado(pulsa=1)
+    e.orden("ventanita")
+    ver("… «Saltar esta»", e.estado()["nueva"] is None and e.version() == "1.0.0", e.estado())
+    e = preparado(pulsa=2)
+    e.orden("ventanita")
+    ver("… «Luego»", e.estado()["nueva"] is not None and e.version() == "1.0.0", e.estado())
+    r = preparado(pulsa=3).orden("ventanita")
+    ver("… sin ventanitas en el escritorio, lo dice", r.returncode == 1 and "ventanitas" in r.stderr, r)
+
+    e = preparado(pulsa=0, guion="false")
+    e.orden("ventanita")
+    fase = acabar(e)
+    ver("si falla, avisa de que sigue la anterior", fase == "fallida" and "la que tenías" in dicho(e, "ts-notificar"),
+        (fase, dicho(e, "ts-notificar")))
+    (e.ts / "bin/ts-dialogo").write_text((e.ts / "bin/ts-dialogo").read_text().replace("exit 0", "exit 2"))
+    e.orden("ventanita")
+    ver("… y la ventanita lo recuerda", "La última vez no se pudo" in dicho(e, "ts-dialogo"))
+    e.orden("modo", "solo")
+    antes = (e.ts / "instaladores.txt").read_text()
+    e.orden("al-abrir")
+    ver("… y no se repite sola cada vez que se abre", (e.ts / "instaladores.txt").read_text() == antes)
+
+    e = preparado(pulsa=1)
+    (e.ts / "anterior").mkdir()
+    shutil.copytree(e.ts / "base", e.ts / "anterior/base")
+    (e.datos / "actualizacion-a-medias").write_text("999999999")
+    e.orden("ventanita")
+    ver("a medias: «Volver a la anterior» la arregla", acabar(e) == "hecha" and e.version() == "1.0.0"
+        and "Volver a la 1.0.0" in dicho(e, "ts-dialogo")
+        and not (e.datos / "actualizacion-a-medias").exists(), e.estado())
+
+    # En modo «solo», volver de una que se cortó no puede acabar en instalarla otra vez.
+    e = preparado(pulsa=1)
+    (e.ts / "anterior").mkdir()
+    shutil.copytree(e.ts / "base", e.ts / "anterior/base")
+    (e.datos / "actualizacion-a-medias").write_text("999999999 1.1.0\n")
+    e.orden("modo", "solo")
+    e.orden("instalar", "--aqui", api="http://127.0.0.1:9/api/")
+    e.orden("ventanita")
+    acabar(e)
+    e.orden("al-abrir")
+    ver("… y en modo «solo» no se vuelve a instalar la que se dejó", e.version() == "1.0.0"
+        and (e.datos / "version-saltada").read_text() == "1.1.0\n", e.estado())
+
+    # 1.1.0 entera, una vuelta que se corta y «Repetirla».
+    e = preparado()
+    e.orden("instalar", "--aqui")
+    e.orden("modo", "solo")
+    (e.datos / "actualizacion-a-medias").write_text("999999999 1.1.0\n")
+    e.orden("instalar", "--aqui")
+    e.orden("al-abrir")
+    ver("… ni si lo que se cortó era la vuelta", e.version() == "1.0.0", e.estado())
+
+    e = preparado()
+    ventana = e.ts / "bin/ts-dialogo"
+    ventana.write_text(f'#!/usr/bin/env bash\necho $$ >> "{e.ts}/ventanas.txt"\nsleep 30 & wait\n')
+    una = e.lanzar("ventanita")
+    limite = time.monotonic() + 10
+    while time.monotonic() < limite and not (e.ts / "ventanas.txt").exists():
+        time.sleep(0.05)
+    r = e.orden("ventanita")
+    pids = (e.ts / "ventanas.txt").read_text().split()
+    una.terminate()
+    una.communicate()
+    ver("con doble clic, una sola ventanita; y si se corta, no se queda en pantalla",
+        r.returncode == 0 and len(pids) == 1 and not Path(f"/proc/{pids[0]}").exists(), (r, pids))
+
+    e = preparado()
+    r = e.orden("al-abrir")
+    ver("al abrir, de serie, no instala nada", r.returncode == 0 and r.stdout == "" and e.version() == "1.0.0", r)
+    e.orden("modo", "solo")
+    r = e.orden("al-abrir")
+    ver("al abrir, en modo «solo», la instala y espera", r.returncode == 0 and "Actualizando" in r.stdout
+        and e.version() == "1.1.0" and e.estado()["fase"] == "hecha", (r, e.estado()))
+    e = preparado()
+    e.orden("modo", "solo")
+    sin_red = "http://127.0.0.1:9/api/"
+    r1 = e.orden("al-abrir", api=sin_red)
+    r2 = e.orden("al-abrir", api=sin_red)
+    ver("… sin internet ni avisa ni insiste cada vez", "Actualizando" in r1.stdout and r2.stdout == ""
+        and dicho(e, "ts-notificar") == "" and e.estado()["fase"] == "" and e.version() == "1.0.0", (r1, r2, e.estado()))
+    novedad = json.loads((e.datos / "novedad.json").read_text())
+    (e.datos / "novedad.json").write_text(json.dumps({**novedad, "intentado": novedad["intentado"] - 4000}))
+    e.orden("al-abrir")
+    ver("… y más tarde, con internet, sí", e.version() == "1.1.0", e.estado())
+    with open(e.datos / "actualizar.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        (e.datos / "actualizacion.json").write_text('{"fase": "instalando"}')
+        p = e.lanzar("al-abrir")
+        time.sleep(1.5)
+        espera = p.poll() is None
+        (e.datos / "actualizacion.json").write_text('{"fase": "esperando"}')
+        try:
+            p.communicate(timeout=5)
+            sigue = True
+        except subprocess.TimeoutExpired:
+            p.kill()
+            sigue = False
+    ver("al abrir con una en marcha espera a que instale, no a que reinicie", espera and sigue, (espera, sigue))
+
+    # El de verdad sale con 10 en «--faltan» (tools/pruebas/poppler-linux.sh).
+    e = preparado()
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("termstudy/install.sh", '[[ "$2" == --faltan ]] && exit 10\n' + GUION % ("1.1.0", ""))
+    limpiar()
+    publicar("1.1.0", b.getvalue())
+    e.orden("mirar", "--ahora")
+    e.orden("modo", "solo")
+    r = e.orden("al-abrir")
+    ver("… pero si haría falta la contraseña, espera al botón", e.version() == "1.0.0"
+        and not (e.ts / "instaladores.txt").exists() and "contraseña" in e.estado()["mensaje"]
+        and e.estado()["nueva"] is not None, (r, e.estado()))
+
+    # ts-estudio: si al abrir cambia la versión, sigue el ts-estudio nuevo.
+    e = nuevo()
+    shutil.copy(RAIZ / "bin/ts-estudio", e.ts / "bin")
+    shutil.copy(RAIZ / "lib/entorno.sh", e.ts / "lib")
+    (e.ts / "bin/ts-actualizar").write_text(
+        f'#!/usr/bin/env bash\necho 1.1.0 > "{e.datos}/version"\n'
+        f'printf "#!/usr/bin/env bash\\necho el nuevo\\n" > "{e.ts}/n"; chmod +x "{e.ts}/n"; mv "{e.ts}/n" "{e.ts}/bin/ts-estudio"\n')
+    (e.ts / "bin/ts-actualizar").chmod(0o755)
+    r = subprocess.run(["bash", e.ts / "bin/ts-estudio"], env={**os.environ, "HOME": str(e.home)},
+                       capture_output=True, text=True, check=False)
+    ver("ts-estudio sigue con el de la versión nueva", r.stdout == "el nuevo\n", r)
+
+    # Una sesión abierta con la versión de antes se monta de nuevo, salvo con un Claude a medias.
+    def abrir(pestanas: str, abierta_con: str, ventana: str = "") -> str:
+        e = nuevo()
+        shutil.copy(RAIZ / "bin/ts-estudio", e.ts / "bin")
+        shutil.copy(RAIZ / "lib/entorno.sh", e.ts / "lib")
+        (e.ts / "estado").mkdir()
+        (e.ts / "estado/sesion-version").write_text(abierta_con + "\n")
+        for nombre, guion in (("ts-actualizar", ""), ("ts-layout", 'echo "🏡 General"'), ("zellij", f"""
+echo "$*" >> "{e.ts}/zellij.txt"
+case "$*" in list-sessions*) echo "estudio [Created]" ;; *query-tab-names) echo "{pestanas}" ;;
+*list-clients) printf "CLIENT_ID\\n{ventana}" ;; esac""")):
+            (e.ts / "bin" / nombre).write_text(f"#!/usr/bin/env bash\n{guion}\n")
+            (e.ts / "bin" / nombre).chmod(0o755)
+        subprocess.run(["bash", e.ts / "bin/ts-estudio"], env={**os.environ, "HOME": str(e.home)},
+                       capture_output=True, check=False)
+        # (lo que queda es lo último que hace: enganchar o crear)
+        ultima = (e.ts / "zellij.txt").read_text().splitlines()[-1]
+        return "retoma" if ultima.startswith("attach") else (e.ts / "estado/sesion-version").read_text().strip()
+
+    vistas = [abrir("🏡 General", "1.0.0"), abrir("🏡 General", "0.9.0"), abrir("🏡 General ⏳", "0.9.0"),
+              abrir("🏡 General", "0.9.0", "1 terminal_1 claude\\n")]
+    ver("la sesión vieja estrena la versión al abrir, si nadie trabaja ni la tiene abierta",
+        vistas == ["retoma", "1.0.0", "retoma", "retoma"], vistas)
+
+    # Al acabar: reinicia si hay ventana, y cuando Claude termina.
+    def tras_instalar(ventana: str) -> tuple[bool, int]:
+        e = preparado()
+        (e.ts / "bin/zellij").write_text(f"""#!/usr/bin/env bash
+echo "$*" >> "{e.ts}/zellij.txt"
+case "$*" in
+    list-sessions*) echo "estudio [Created]" ;;
+    *query-tab-names) [[ -e "{e.ts}/ya" ]] && echo General || echo "General ⏳"; touch "{e.ts}/ya" ;;
+    *list-clients) printf "CLIENT_ID\\n{ventana}" ;;
+esac
+""")
+        (e.ts / "bin/zellij").chmod(0o755)
+        e.orden("instalar", "--reiniciar", "--aqui")
+        return (e.ts / "ts-reiniciar.txt").exists(), (e.ts / "zellij.txt").read_text().count("query-tab-names")
+
+    con, sin = tras_instalar("1 terminal_1 claude\\n"), tras_instalar("")
+    ver("al acabar espera a Claude y reinicia; sin ventana, no abre ninguna", con == (True, 2) and sin == (False, 2),
+        (con, sin))
+
+
+NOTAS = """
+- **Los PDF se abren solos**: antes no. Ahora sí,
+  y en su sitio.
+
+- **Vídeos con índice**
+- **Entra en https://malo.com/x ya**
+- Arreglado el <b>reloj</b> & más. Y otra cosa.
+
+### Para perfiles
+
+- La `clave` nueva.
+"""
+
+
+def publicacion() -> None:
+    """tools/publicar-version.sh, con un repositorio y un gh de mentira."""
+    d = Path(tempfile.mkdtemp(dir=TEMPORAL))
+    repo, bin_ = d / "repo", d / "bin"
+    (repo / "tools").mkdir(parents=True)
+    (repo / "lib").mkdir()
+    bin_.mkdir()
+    shutil.copy(RAIZ / "tools/publicar-version.sh", repo / "tools")
+    (repo / "install.sh").write_text('VERSION="1.1.0"\n')
+    (repo / ".gitignore").write_text("dist/\n")
+    publica = BUENA.with_suffix(".pub").read_text().split()
+    (repo / "lib/firmantes").write_text(f'termstudy namespaces="termstudy" {publica[0]} {publica[1]}\n')
+    cambios = "# Cambios\n\n## 1.1.0{}\n\n- **Algo nuevo**\n\n## 1.0.0\n\n- Lo viejo\n"
+    (repo / "CHANGELOG.md").write_text(cambios.format(" (en preparación)"))
+    (d / "prohibido.txt").write_text("# palabras\nsecretísimo\n")
+    (bin_ / "gh").write_text(f"""#!/usr/bin/env bash
+case "$1 $2" in
+    "run list") echo "${{CI_FALSA:-success}}" ;;
+    "release view") [[ -e "{d}/publicada" ]] || exit 1; echo false ;;
+    "release download") cp "{d}/subido/"* "$5" ;;
+    *) echo "$*" >> "{d}/gh.txt"; [[ "$2" != create ]] || touch "{d}/publicada" ;;
+esac
+""")
+    (bin_ / "gh").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "TS_FIRMA": str(BUENA), "HOME": str(d),
+           "TS_PROHIBIDO": str(d / "prohibido.txt"), "GIT_CONFIG_GLOBAL": "/dev/null",
+           **{f"GIT_{q}_{c}": "prueba" for q in ("AUTHOR", "COMMITTER") for c in ("NAME", "EMAIL")}}
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", repo, *args], env=env, capture_output=True, check=True)
+
+    def commit() -> None:
+        git("add", "-A")
+        git("commit", "-qm", "x")
+        git("push", "-q", "origin", "main")
+
+    def orden(*args: str, **mas: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", repo / "tools/publicar-version.sh", *args], env={**env, **mas},
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+
+    subprocess.run(["git", "init", "-q", "--bare", d / "origen"], env=env, check=True)
+    git("init", "-q", "-b", "main")
+    git("remote", "add", "origin", str(d / "origen"))
+    commit()
+
+    def rechaza(nombre: str, texto: str, r: subprocess.CompletedProcess) -> None:
+        ver(f"publicar: {nombre}", r.returncode == 1 and texto in r.stderr and not (d / "gh.txt").exists(), r)
+
+    rechaza("no con el CHANGELOG en preparación", "en preparación", orden("preparar"))
+    (repo / "CHANGELOG.md").write_text(cambios.format(""))
+    rechaza("no con cambios sin commit", "sin commit", orden("preparar"))
+    (repo / "nota.txt").write_text("algo SECRETÍSIMO".replace("Í", "í"))
+    commit()
+    rechaza("no con palabras prohibidas", "no pueden publicarse", orden("preparar"))
+    (repo / "nota.txt").unlink()
+    commit()
+    rechaza("no con la CI en rojo", "CI", orden("preparar", CI_FALSA="failure"))
+    git("push", "-q", "origin", "HEAD:refs/tags/v1.1.0")
+    rechaza("no si la etiqueta ya existe", "etiqueta", orden("preparar"))
+    git("push", "-q", "origin", ":refs/tags/v1.1.0")
+    rechaza("no con una clave que no es la de lib/firmantes", "otra clave", orden("preparar", TS_FIRMA=str(OTRA)))
+    rechaza("beta, no sin preparar", "Falta prepararla", orden("beta"))
+    r = orden("preparar")
+    ver("publicar: preparar deja el zip, la firma y las notas", r.returncode == 0
+        and (repo / "dist/notas-1.1.0.md").read_text().strip() == "- **Algo nuevo**", r)
+    rechaza("estable, no sin publicar", "no está publicada", orden("estable", "1.1.0"))
+    r = orden("beta")
+    hecho = (d / "gh.txt").read_text() if (d / "gh.txt").exists() else ""
+    shutil.copytree(repo / "dist", d / "subido")
+    ver("publicar: sale como beta", r.returncode == 0 and "release create v1.1.0" in hecho and "--prerelease" in hecho, (r, hecho))
+    buena = (d / "subido/termstudy-1.1.0.zip").read_bytes()
+    (d / "subido/termstudy-1.1.0.zip").write_bytes(buena + b"x")
+    r = orden("estable", "1.1.0")
+    ver("publicar: estable, no si lo que hay en GitHub no lleva la firma", r.returncode == 1 and "La firma" in r.stderr
+        and "release edit" not in (d / "gh.txt").read_text(), r)
+    (d / "subido/termstudy-1.1.0.zip").write_bytes(buena)
+    r = orden("estable", "1.1.0")
+    ver("publicar: y después, para todos", r.returncode == 0
+        and "release edit v1.1.0 --prerelease=false --latest" in (d / "gh.txt").read_text(), r)
+
+    # Lo que publica el guion es lo que ts-actualizar acepta.
+    e = nuevo()
+    (repo / "install.sh").write_text(GUION % ("1.1.0", ""))
+    commit()
+    (d / "publicada").unlink()
+    r = orden("preparar")
+    publicar("1.1.0", (repo / "dist/termstudy-1.1.0.zip").read_bytes(),
+             firma=(repo / "dist/termstudy-1.1.0.zip.sig").read_bytes())
+    r2 = e.orden("instalar", "--aqui")
+    ver("publicar: ts-actualizar instala lo publicado", r2.returncode == 0 and e.version() == "1.1.0", (r, r2))
 
 
 def funciones() -> None:
