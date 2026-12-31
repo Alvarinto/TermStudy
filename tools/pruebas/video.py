@@ -8,12 +8,15 @@ autónomo; con Chromium (o compatible), además revisa que no haya errores ni
 textos pisados.
 """
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 
@@ -71,6 +74,8 @@ def probar(casa: Path) -> None:
     marcadores = [f.name for f in MOTOR.iterdir()
                   if re.search(r"@[A-Z][A-Z0-9_]*@|@INCLUIR:", f.read_text(encoding="utf-8"))]
     comprobar("el motor no tiene nada que parezca un marcador de perfil", not marcadores, str(marcadores))
+
+    navegador_lento(casa, video)
 
     def escenas(nombre: str, js: str) -> Path:
         ruta = casa / nombre
@@ -264,6 +269,27 @@ def probar(casa: Path) -> None:
     ts("revisar", gemelo)
     carpetas = list((casa / "ts/cache/videos").glob("✨ Vídeo - Falta - *"))
     comprobar("cada vídeo tiene su carpeta de capturas", len(carpetas) == 2, str(carpetas))
+
+
+def navegador_lento(casa: Path, video: Path) -> None:
+    """Un navegador que tarda más que el primer intento, pero no que el segundo."""
+    if os.name == "nt":
+        return   # el navegador falso es un script de sh
+    sys.dont_write_bytecode = True   # nada de __pycache__ en bin/
+    cargador = importlib.machinery.SourceFileLoader("ts_video", str(REPO / "bin/ts-video"))
+    modulo = importlib.util.module_from_spec(importlib.util.spec_from_loader("ts_video", cargador))
+    cargador.exec_module(modulo)
+    falso = casa / "navegador"
+    falso.write_text("#!/bin/sh\necho x >> \"$0.veces\"\nsleep 2\n"
+                     "echo '<pre id=\"ts-informe\">{\"errores\": []}</pre>'\n", encoding="utf-8")
+    falso.chmod(0o755)
+    modulo.LIMITE_CAPTURA = 1.3
+    try:
+        r = modulo.insistir(str(falso), video, "foto", None, time.monotonic() + 20)
+    except modulo.Fallo as e:
+        r = str(e)
+    veces = (casa / "navegador.veces").read_text().count("x")
+    comprobar("a un navegador lento le da más tiempo la segunda vez", r == {"errores": []} and veces == 2, f"{r} {veces}")
 
 
 if __name__ == "__main__":

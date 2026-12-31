@@ -336,9 +336,10 @@ def navegador() -> str | None:
     return None
 
 
-def capturar(programa: str, video: Path, ancla: str, png: Path | None, plazo: float) -> dict:
+def capturar(programa: str, video: Path, ancla: str, png: Path | None, plazo: float,
+             limite: float | None = None) -> dict:
     """Abre un instante del vídeo sin ventana y devuelve lo que el motor mide."""
-    espera = min(LIMITE_CAPTURA, plazo - time.monotonic())
+    espera = min(limite or LIMITE_CAPTURA, plazo - time.monotonic())
     if espera <= 1:
         raise Fallo("no ha dado tiempo")
     with tempfile.TemporaryDirectory(prefix="ts-video-", ignore_cleanup_errors=True) as tmp:
@@ -376,14 +377,14 @@ def capturar(programa: str, video: Path, ancla: str, png: Path | None, plazo: fl
 
 
 def insistir(programa: str, video: Path, ancla: str, png: Path | None, plazo: float) -> dict:
-    """capturar() con un reintento: en un ordenador lento, el navegador tarda en
-    arrancar la primera vez."""
+    """capturar() con un reintento, y con el doble de margen: en un ordenador lento,
+    el navegador tarda en arrancar la primera vez."""
     try:
         return capturar(programa, video, ancla, png, plazo)
     except Fallo:
         if plazo - time.monotonic() <= 1:
             raise
-        return capturar(programa, video, ancla, png, plazo)
+        return capturar(programa, video, ancla, png, plazo, 2 * LIMITE_CAPTURA)
 
 
 def instantes(pedidos: str, capitulos: list) -> list:
