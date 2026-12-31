@@ -20,7 +20,7 @@ try {
   const url = await new Promise((si, no) => {
     let t = ''
     proceso.stderr.on('data', d => { t += d; const m = t.match(/ws:\/\/\S+/); if (m) si(m[0]) })
-    setTimeout(() => no(new Error('el navegador no arranca')), 15000)
+    setTimeout(() => no(new Error('el navegador no arranca')), 60000)
   })
   const puerto = new URL(url).port
   const pagina = (await (await fetch(`http://127.0.0.1:${puerto}/json`)).json()).find(x => x.type === 'page')
