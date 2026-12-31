@@ -66,22 +66,26 @@ h1 { margin: 0; font-size: clamp(18px, 2.6vmin, 28px); line-height: 1.2; }
 
 /* Índice de capítulos: una columna a la izquierda. */
 #reproductor:not(.con-indice) #indice { display: none; }
-#indice {
-  min-height: 0; overflow-y: auto; background: var(--superficie);
-  border: 1px solid var(--borde); border-radius: 14px; padding: 8px;
-}
-#lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+#indice { min-height: 0; overflow-y: auto; padding: 6px 4px; }
+#lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .fila {
-  width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; border: 0;
-  border-radius: 10px; background: none; padding: 9px 10px; font-size: 16px; line-height: 1.3;
+  width: 100%; display: flex; align-items: baseline; gap: 12px; text-align: left; border: 0;
+  background: none; padding: 7px 4px; font-size: 17px; line-height: 1.4;
 }
-.fila:hover { background: var(--pagina); }
-.fila[aria-current="step"] { background: color-mix(in srgb, var(--principal) 16%, var(--superficie)); font-weight: 600; box-shadow: inset 3px 0 0 var(--principal); }
-.fila .numero { flex: none; min-width: 1.3em; color: var(--principal); font-weight: 700; text-align: center; }
-.fila .nombre { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.fila .estado { flex: none; color: var(--apagado); font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.fila .texto { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* El subrayado se dibuja del número al final del título (también si ocupa dos
+   líneas) y se queda en el capítulo de ahora. */
+.fila .rotulo {
+  font-weight: 700; padding-bottom: 3px;
+  background: linear-gradient(var(--principal), var(--principal)) 0 100% / 0 2px no-repeat;
+  transition: background-size .35s ease-out;
+}
+.fila:hover .rotulo, .fila:focus-visible .rotulo, .fila[aria-current="step"] .rotulo { background-size: 100% 2px; }
+.fila .numero { color: var(--principal); margin-right: .55em; }
+.fila .estado { flex: none; color: var(--apagado); font-size: 14px; font-variant-numeric: tabular-nums; }
 .fila .estado.bien { color: var(--ok); font-weight: 700; }
 .fila .estado.fallo { color: var(--mal); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { .fila .rotulo { transition: none; } }
 @media (min-width: 900px) and (min-height: 521px) {
   #reproductor.con-indice {
     grid-template-columns: var(--indice) minmax(0, 1fr);
@@ -91,7 +95,8 @@ h1 { margin: 0; font-size: clamp(18px, 2.6vmin, 28px); line-height: 1.2; }
   .con-indice #final.cartel { left: calc(var(--indice) + 26px); top: 68px; border-radius: 14px; }
 }
 @media (max-width: 899px), (max-height: 520px) {
-  #indice { position: fixed; z-index: 3; left: 8px; top: 8px; bottom: 80px; width: min(320px, 100vw - 16px); box-shadow: var(--sombra); }
+  #indice { position: fixed; z-index: 3; left: 8px; bottom: 80px; max-height: calc(100vh - 96px); width: min(320px, 100vw - 16px); padding: 14px 16px;
+    background: var(--pagina); border: 1px solid var(--borde); border-radius: 14px; box-shadow: var(--sombra); }
 }
 
 button { font: inherit; color: inherit; cursor: pointer; }

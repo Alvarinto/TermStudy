@@ -968,7 +968,10 @@
     const filas = caps.map((c, i) => {
       const li = document.createElement('li'), b = crear('button', 'fila');
       const estado = crear('span', 'estado');
-      b.append(crear('span', 'numero', String(i + 1)), crear('span', 'nombre', c.titulo || ''), estado);
+      const texto = crear('span', 'texto'), rotulo = crear('span', 'rotulo');
+      rotulo.append(crear('span', 'numero', String(i + 1)), crear('span', '', c.titulo || ''));
+      texto.appendChild(rotulo);
+      b.append(texto, estado);
       b.addEventListener('click', () => {
         if (estrecha.matches) indice(false);
         ir(i, 0, true);
