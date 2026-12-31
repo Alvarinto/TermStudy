@@ -962,6 +962,47 @@
       return lleno;
     });
 
+    // ── Índice: a un lado si cabe; si no, se abre encima ──
+    const vistos = caps.map(() => false);
+    const estrecha = window.matchMedia('(max-width: 899px), (max-height: 520px)');
+    const filas = caps.map((c, i) => {
+      const li = document.createElement('li'), b = crear('button', 'fila');
+      const estado = crear('span', 'estado');
+      const texto = crear('span', 'texto'), rotulo = crear('span', 'rotulo');
+      rotulo.append(crear('span', 'numero', String(i + 1)), crear('span', '', c.titulo || ''));
+      texto.appendChild(rotulo);
+      b.append(texto, estado);
+      b.addEventListener('click', () => {
+        if (estrecha.matches) indice(false);
+        ir(i, 0, true);
+      });
+      li.appendChild(b);
+      $('lista').appendChild(li);
+      return { b, estado };
+    });
+    let filaActual = -1;
+    function indice(si) {
+      $('reproductor').classList.toggle('con-indice', si);
+      $('ver-indice').setAttribute('aria-expanded', String(si));
+      if (si && filas[cap]) filas[cap].b.scrollIntoView({ block: 'nearest' });
+    }
+    // Lo que se dice de cada capítulo: su respuesta, si está visto o cuánto dura.
+    function pintarIndice() {
+      filas.forEach(({ b, estado }, i) => {
+        const r = respuestas[i];
+        const [texto, dicho, clase] = r === true ? ['✓', 'respuesta acertada', 'bien']
+          : r === false ? ['✗', 'respuesta fallada', 'fallo']
+            : vistos[i] ? ['✓', 'visto', ''] : [reloj(caps[i].duracion), 'dura ' + reloj(caps[i].duracion), ''];
+        estado.textContent = texto;
+        estado.className = 'estado ' + clase;
+        b.setAttribute('aria-label', 'Capítulo ' + (i + 1) + ': ' + plano(caps[i].titulo) + ', ' + dicho);
+        if (i === cap) b.setAttribute('aria-current', 'step');
+        else b.removeAttribute('aria-current');
+      });
+      if (filaActual !== cap && $('reproductor').classList.contains('con-indice')) filas[cap].b.scrollIntoView({ block: 'nearest' });
+      filaActual = cap;
+    }
+
     const reloj = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
     const total = caps.reduce((a, c) => a + c.duracion, 0);
 
@@ -1060,6 +1101,7 @@
       t = limitar(s, 0, caps[cap].duracion);
       subtituloActual = null;
       dibujar();
+      pintarIndice();
       if (antesJugaba && t < caps[cap].duracion) { poner(true); leer(subtituloActual); }
     }
 
@@ -1084,6 +1126,8 @@
     function acabar() {
       poner(false);
       fin = 'capitulo';
+      vistos[cap] = true;
+      pintarIndice();
       const caja = $('final'), p = caps[cap].pregunta;
       caja.textContent = '';
       caja.hidden = false;
@@ -1118,6 +1162,7 @@
         if (botones[0].disabled) return;
         const bien = i === p.correcta;
         if (respuestas[cap] === null) respuestas[cap] = bien;
+        pintarIndice();
         botones.forEach((b, j) => {
           b.disabled = true;
           if (j === p.correcta) { b.classList.add('bien'); b.firstChild.textContent = '✓'; }
@@ -1166,7 +1211,7 @@
       }
       const zona = crear('div', 'acciones');
       const otra = crear('button', 'boton principal', '↺ Ver desde el principio');
-      otra.addEventListener('click', () => { respuestas.fill(null); ir(0, 0, true); });
+      otra.addEventListener('click', () => { respuestas.fill(null); vistos.fill(false); ir(0, 0, true); });
       zona.appendChild(otra);
       tarjeta.appendChild(zona);
       caja.appendChild(tarjeta);
@@ -1185,10 +1230,12 @@
     }
 
     $('play').addEventListener('click', () => (
-      fin === 'resumen' ? (respuestas.fill(null), ir(0, 0, true)) : fin ? ir(cap, 0, true) : alternar()
+      fin === 'resumen' ? (respuestas.fill(null), vistos.fill(false), ir(0, 0, true)) : fin ? ir(cap, 0, true) : alternar()
     ));
     $('gran-play').addEventListener('click', alternar);
     $('lienzo').addEventListener('click', alternar);
+    $('ver-indice').addEventListener('click', () => indice(!$('reproductor').classList.contains('con-indice')));
+    estrecha.addEventListener('change', () => indice(!estrecha.matches));
     $('averia-seguir').addEventListener('click', () => (cap < caps.length - 1 ? ir(cap + 1, 0, true) : resumen()));
     $('velocidad').addEventListener('click', () => {
       velocidad = VELOCIDADES[(VELOCIDADES.indexOf(velocidad) + 1) % VELOCIDADES.length];
@@ -1209,7 +1256,7 @@
     // pausa. Con el tabulador, Enter y espacio lo activan como siempre.
     document.addEventListener('click', (ev) => {
       const boton = ev.detail > 0 && ev.target.closest('button');
-      if (boton && (boton.closest('#mandos') || boton.id === 'gran-play')) boton.blur();
+      if (boton && (boton.closest('#mandos, #indice') || boton.id === 'gran-play')) boton.blur();
     });
     document.addEventListener('keydown', (ev) => {
       if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
@@ -1218,6 +1265,7 @@
       if (ev.key === 'ArrowLeft') { ev.preventDefault(); saltar(-5); }
       if (ev.key === 'ArrowRight') { ev.preventDefault(); saltar(5); }
       if (ev.key === 'f') $('pantalla').click();
+      if (ev.key === 'Escape' && estrecha.matches) indice(false);
     });
 
     // Voz en español instalada en el equipo (las de internet no valen: el
@@ -1239,6 +1287,7 @@
       window.addEventListener('pagehide', callar);
     }
 
+    if (!foto) indice(!estrecha.matches);
     const inicio = limitar((Number(params.get('cap')) || 1) - 1, 0, caps.length - 1);
     ir(inicio, Number(params.get('t')) || 0);
     if (params.has('pregunta')) { ir(inicio, caps[inicio].duracion); acabar(); }

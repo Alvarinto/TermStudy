@@ -98,7 +98,7 @@ la carpeta de la asignatura. Se abre solo en **📚 Apuntes**.
 
 - **Clic** en un archivo para elegirlo y **otro clic** para abrirlo:
   los apuntes se ven bonitos a la derecha y los **PDF** se abren en
-  **Okular**, donde puedes buscar, subrayar y anotar.
+  tu visor de PDF de siempre.
 - **Clic derecho** en un archivo: más opciones (ver el PDF aquí mismo a la
   derecha, preguntar a Claude, mostrarlo en Dolphin…). Si ves un PDF aquí,
   pulsa **q** para volver a tus apuntes.

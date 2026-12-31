@@ -51,7 +51,7 @@ set -euo pipefail
 # el mismo puerto y saldría con EADDRINUSE antes de hacer nada.
 unset BUN_INSPECT BUN_INSPECT_CONNECT_TO BUN_INSPECT_NOTIFY
 
-VERSION="0.5.0"
+VERSION="0.5.1"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FECHA="$(date +%Y%m%d-%H%M%S)"
 # shellcheck source=lib/entorno.sh
@@ -247,7 +247,11 @@ paso_paquetes() {
         paquetes=(desktop-file-utils libnotify)
     fi
     if [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]]; then
-        if con_terminal; then paquetes+=(okular kdialog); else paquetes+=(kdialog); fi
+        paquetes+=(kdialog)
+        # Okular, solo si no hay ya un visor de PDF por defecto.
+        if con_terminal && [[ -z "$(xdg-mime query default application/pdf 2>/dev/null)" ]]; then
+            paquetes+=(okular)
+        fi
     else
         paquetes+=(zenity)
     fi
@@ -363,7 +367,7 @@ ZJSTATUS_SHA="282ceab219e56e1908c9fac33907241fe6c3e1ef7d85faab3e5f438cef87b8fe"
 # tdf (visor de PDF en el terminal) lo compila tools/compilar-tdf.sh y se
 # publica en su propia release (tdf-<versión>), que nunca se pisa: cambiar el
 # binario rompería la suma fijada aquí. Hay que fijar TDF_SHA256 al
-# publicar; con el sha vacío no se descarga y los PDF se abren con okular.
+# publicar; con el sha vacío no se descarga y los PDF se abren con el visor del sistema.
 TS_REPO="https://github.com/Alvarinto/TermStudy"
 TDF_VERSION="0.5.0"
 TDF_URL="$TS_REPO/releases/download/tdf-$TDF_VERSION/tdf-$TDF_VERSION-x86_64-linux"
@@ -428,7 +432,7 @@ paso_fuentes() {
 configs_terminal() {
     # Visor de PDF dentro del terminal (tdf): el de vendor/ si existe y
     # arranca; si no, el de la release (con sha fijado). Es opcional: si algo
-    # falla se avisa y los PDF se abren con okular. El temporal va dentro de
+    # falla se avisa y los PDF se abren con el visor del sistema. El temporal va dentro de
     # "$TS" porque /tmp puede estar montado noexec (falso «faltan bibliotecas»).
     local tdf_tmp="" tdf_ok=0
     mkdir -p "$TS"
@@ -445,7 +449,10 @@ configs_terminal() {
             aviso "No se pudo descargar el visor de PDF del terminal (sin red o suma distinta)"
         fi
     fi
-    [[ -e "$DATOS/visor-pdf" ]] || echo "okular" > "$DATOS/visor-pdf"
+    # Hasta la 0.5.0 aquí se escribía siempre «okular», sin que nadie lo eligiera.
+    if [[ ! -e "$DATOS/visor-pdf" || "$(cat "$DATOS/visor-pdf")" == okular ]]; then
+        echo "sistema" > "$DATOS/visor-pdf"
+    fi
     if [[ $tdf_ok == 1 ]]; then
         # Si es idéntico al instalado no se copia otra vez (son ~13 MB).
         if ! cmp -s "$tdf_tmp" "$BIN/tdf"; then

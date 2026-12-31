@@ -165,6 +165,30 @@ try {
   if (conPregunta) di(await js(`document.activeElement.classList.contains('tarjeta') && !document.querySelector('.opcion[disabled]')`),
     'al salir la pregunta, espacio no la contesta')
 
+  // ── Índice de capítulos ──
+  const fila = i => `document.querySelectorAll('.fila')[${i}]`
+  const visible = () => js(`${id('indice')}.getBoundingClientRect().width>0`)
+  await abrir('cap=1&t=1')
+  di(await visible() && await js(`document.querySelectorAll('.fila').length`) === caps, `el índice está a un lado, con sus ${caps} capítulos`)
+  di(await js(`${id('indice')}.getBoundingClientRect().right<=${id('marco')}.getBoundingClientRect().left+1`), 'y no tapa el vídeo')
+  await clic(fila(caps - 1))
+  const parte = await donde()
+  await espera(700)
+  di(parte.startsWith(`Capítulo ${caps} `) && await estado() === 'Pausa' && await js(`${fila(caps - 1)}.getAttribute('aria-current')`) === 'step',
+    `un clic en el índice va a esa parte y sigue (${parte})`)
+  await espacio()
+  di(await estado() === 'Reproducir', 'y después, espacio pausa')
+  await clic(id('ver-indice'))
+  const oculto = !(await visible())
+  await clic(id('ver-indice'))
+  di(oculto && await visible(), 'el botón ☰ lo esconde y lo vuelve a enseñar')
+  if (conPregunta) {
+    await abrir(`cap=${conPregunta}&pregunta`)
+    await clic("[...document.querySelectorAll('.opcion')].find(b=>b.offsetParent)")
+    di(await js(`/✓|✗/.test(${fila(conPregunta - 1)}.textContent)`), 'el índice apunta la respuesta')
+    di(await clic(fila(0)) && (await donde()).startsWith('Capítulo 1 ') && await js(`${id('final')}.hidden`), 'con la pregunta abierta, el índice sigue valiendo')
+  }
+
   // ── Ventanas bajas y estrechas ──
   const ventana = (width, height) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
   for (const [w, h] of [[1093, 500], [910, 420]]) {
@@ -174,6 +198,12 @@ try {
     di(mh > h * 0.5 && mw > mh, `en una ventana de ${w}×${h} el vídeo se ve (${mw}×${mh})`)
   }
   await ventana(420, 800)
+  await abrir('cap=1&t=9')
+  const cerrado = !(await visible())
+  await clic(id('ver-indice'))
+  const abierto = await visible()
+  await clic(fila(1))
+  di(cerrado && abierto && !(await visible()) && (await donde()).startsWith('Capítulo 2 '), 'en una ventana estrecha, el índice se abre encima y se quita al elegir')
   await abrir('cap=1&t=9')
   const cabe = await js(`(()=>{const s=${id('subtitulo')};s.firstElementChild.textContent='palabra larga y '.repeat(9)
     return s.scrollHeight<=s.clientHeight+1 && s.getBoundingClientRect().bottom<=${id('mandos')}.getBoundingClientRect().top+1})()`)

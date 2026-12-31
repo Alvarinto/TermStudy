@@ -65,6 +65,7 @@ jobs:
           python3 tools/muestrario.py defectos/temas.toml "$d/muestra.html" recetas/iconos/brote.toml
           grep -q "data:image/png;base64" "$d/muestra.html"
           python3 -I tools/pruebas/escenas.py
+          python3 -I tools/pruebas/ts-pdf.py /tmp/escenario
           python3 tools/perfil.py emoji 🌱 🍄 🪪
           if python3 tools/perfil.py emoji ⚠️; then exit 1; fi
           if python3 tools/perfil.py emoji --asignatura 🏡; then exit 1; fi
