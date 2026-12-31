@@ -81,6 +81,7 @@ caso "--faltan: solo faltaría Poppler"          fedora ""          0     0     
 SOLO_FALTAN=0
 export TS_SIN_CONTRASENA=1
 caso "Instalándose sola, Poppler no la pide"    arch   ""          0     0     no     0    0     no    "ya estaba todo"
+caso "… ni ningún otro programa"                arch   "fish"      0     0     no     1    0     no    "Hace falta la contraseña"
 unset TS_SIN_CONTRASENA
 ln -s "$(readlink "$TS_FALSOS/sudo")" "$TS_FALSOS/pdftoppm"; hash -r
 caso "Arch: ya hay pdftoppm"                    arch   ""          0     0     no     0    0     no    "ya estaba todo"

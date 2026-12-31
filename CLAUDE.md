@@ -540,7 +540,7 @@ nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
   lo guardado e instala `anterior/base`, sin necesitar internet. `volver` hace
   lo mismo a mano. Registro: `cache/actualizar.log`.
 - `datos/actualizacion-a-medias` existe desde que empieza un instalador hasta
-  que uno acaba bien (lleva su PID; `install.sh` a mano la pone al cambiar de
+  que uno acaba bien (lleva su PID y la versión; `install.sh` a mano la pone al cambiar de
   versión). Eso, o que la base y `datos/version` no coincidan, es lo que dice si
   hay que repetir o volver (`mezclada`), y entonces `anterior/` no se toca. La
   fase de `actualizacion.json` es solo para enseñarla.
@@ -553,7 +553,11 @@ nueva debe migrarlo sola (y probarse desde la 1.0 y desde la anterior).
   y lanza lo que se elija; `al-abrir` lo llama `ts-estudio` antes de Zellij:
   espera a la que esté en marcha y, con `datos/actualizar` = `solo`, instala la
   pendiente si `install.sh --faltan` no sale con 10 (haría falta la contraseña).
-  Una que ya falló no se repite sola. Los avisos, con `ts-notificar`.
+  Una que ya falló no se repite sola, y sin internet no insiste en una hora. Los
+  avisos, con `ts-notificar`. `ts-estudio` apunta en `estado/sesion-version` con
+  qué versión se abrió la sesión: si ya es otra y no hay ⏳, la monta de nuevo.
+- Las notas de GitHub no van firmadas: `estado` (que lee Claude) no las da y la
+  ventanita les quita formato y enlaces.
 - En el Gestor (`hooks/actualizar.tsx`, terminal y app): llama a `mirar` al
   empezar y cada hora, y a `estado` cada minuto (cada 5 s si está en marcha). Solo
   sale si hay algo que decir; si la versión instalada no es la del principio de la

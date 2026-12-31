@@ -386,7 +386,6 @@ const ORDENES = [
   ['un programa parecido', 'ts-perfiles x', 'next'],
   ['ts-actualizar estado', 'ts-actualizar estado', 'allow'],
   ['ts-actualizar mirar', 'ts-actualizar mirar --ahora', 'allow'],
-  ['ts-actualizar modo', 'ts-actualizar modo solo', 'next'],
   ['ts-progreso', 'ts-progreso', 'allow'],
   ['ts-progreso con asignatura entrecomillada', 'ts-progreso "Biología celular" --json', 'allow'],
   ['ts-progreso encadenado', 'ts-progreso; ls', 'next'],
@@ -707,6 +706,9 @@ test('Claude no cambia la versión del Estudio sin que lo acepte la persona', as
     'ts-actualizar "instalar"',
     'ts-actualizar estado && ts-actualizar instalar --reiniciar',
     'ts-actualizar $X',
+    'ts-actualizar modo solo',
+    'ts-actualizar al-abrir',
+    '/home/ana/.local/share/termstudy/bin/ts-actualizar instalar',
   ]) {
     const r = await comprobar($, 'Bash', { command })
     expect(r.decision, command).toBe('ask')

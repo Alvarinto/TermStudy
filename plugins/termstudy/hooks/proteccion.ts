@@ -951,7 +951,7 @@ function instalacionPedida(orden: string, ps: boolean, nivel: number): string | 
       }
     } else if (nombre === 'ts-actualizar') {
       const sub = palabras[i + 1]
-      if (sub !== undefined && (/^(instalar|volver)$/.test(sub.texto) || dinamica(sub))) return ACTUALIZAR
+      if (sub !== undefined && (!/^(estado|mirar)$/.test(sub.texto) || dinamica(sub))) return ACTUALIZAR
     }
   }
   return null
@@ -1021,8 +1021,7 @@ function veredictoDelEstudio(orden: string, ps: boolean): Veredicto | null {
   if (programa.texto === 'ts-video') return /^(montar|revisar)$/.test(sub.texto) ? permitido : null
   // Mirar no cambia nada; instalar o volver, solo si lo dice la persona.
   if (programa.texto === 'ts-actualizar') {
-    if (/^(instalar|volver)$/.test(sub.texto)) return { decision: 'ask', reason: ACTUALIZAR }
-    return /^(estado|mirar)$/.test(sub.texto) ? permitido : null
+    return /^(estado|mirar)$/.test(sub.texto) ? permitido : { decision: 'ask', reason: ACTUALIZAR }
   }
   const resto = palabras.slice(1).map(p => p.texto).join(' ')
   if (programa.texto === 'ts-perfil') {

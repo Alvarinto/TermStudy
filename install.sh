@@ -349,6 +349,8 @@ preparar_sudo() {
 
 # Como preparar_sudo, pero solo devuelve error (para lo opcional).
 pedir_sudo() {
+    # Instalándose sola, no hay nadie para escribir la contraseña.
+    if [[ -n "${TS_SIN_CONTRASENA:-}" ]]; then command sudo -n true 2>/dev/null; return; fi
     # Lo primero: si la contraseña caduca a mitad, sudo vuelve a pedirla así.
     if [[ ! -t 0 ]]; then
         export SUDO_ASKPASS="$SRC/bin/ts-contrasena"
@@ -1130,7 +1132,7 @@ main() {
             # Desde binarios se cambian cosas: si otra versión se corta aquí,
             # ts-actualizar tiene que saber que esto es una mezcla.
             if [[ "$p" == binarios && $ACTUALIZAR == 0 && -s "$DATOS/version" && "$(cat "$DATOS/version")" != "$VERSION" ]]; then
-                echo "a mano" > "$DATOS/actualizacion-a-medias"
+                echo "a-mano $VERSION" > "$DATOS/actualizacion-a-medias"
             fi
             "paso_$p"
         done

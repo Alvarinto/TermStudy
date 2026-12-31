@@ -70,20 +70,29 @@ export function latirActualizacion($: Motor, latidos: number) {
   })().catch(error => $.ui.log(`Actualizaciones: ${String(error)}`, { to: 'debug' }))
 }
 
+let abierta = false
 async function abrirVentanita($: Motor) {
+  if (abierta) return
+  abierta = true
   try {
     const r = await ejecutar($, 'ts-actualizar', ['ventanita'], ESPERA_MAX_MS)
     if (r.exitCode !== 0) $.ui.toast(r.stderr.trim() || 'No he podido abrir la actualización 😕', { timeoutMs: 10_000 })
   } catch {
     $.ui.toast('No he podido abrir la actualización 😕', { timeoutMs: 5000 })
+  } finally {
+    abierta = false
   }
   await leerActualizacion($)
 }
 
 async function cambiarSola($: Motor) {
   const { sola } = await read($, actualizacion)
-  await ejecutar($, 'ts-actualizar', ['modo', sola ? 'aviso' : 'solo']).catch(() => undefined)
+  const r = await ejecutar($, 'ts-actualizar', ['modo', sola ? 'aviso' : 'solo']).catch(() => undefined)
   await leerActualizacion($)
+  if (r?.exitCode !== 0) {
+    $.ui.toast('No he podido cambiarlo 😕', { timeoutMs: 5000 })
+    return
+  }
   $.ui.toast(sola
     ? '🔄 Te avisaré aquí cuando haya una versión nueva'
     : '🔄 Las versiones nuevas se instalarán solas al abrir el Estudio', { timeoutMs: 6000 })

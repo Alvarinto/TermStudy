@@ -27,8 +27,8 @@ ZIP="dist/termstudy-$VERSION.zip"
 NOTAS="dist/notas-$VERSION.md"
 COMMIT="dist/commit-$VERSION"
 
-comprobar_firma() {
-    ssh-keygen -Y verify -f lib/firmantes -I termstudy -n termstudy -s "$ZIP.sig" < "$ZIP" >/dev/null 2>&1
+comprobar_firma() {   # zip
+    ssh-keygen -Y verify -f lib/firmantes -I termstudy -n termstudy -s "$1.sig" < "$1" >/dev/null 2>&1
 }
 
 # main, limpio, igual que en GitHub, con la CI en verde y sin publicar aún.
@@ -44,6 +44,8 @@ comprobar_main() {
     if gh release view "v$VERSION" >/dev/null 2>&1; then
         fallo "La $VERSION ya está publicada: sube VERSION en install.sh."
     fi
+    # Con la etiqueta ya puesta en otro commit, GitHub usaría esa.
+    if [[ -n "$(git ls-remote --tags origin "v$VERSION")" ]]; then fallo "Ya existe la etiqueta v$VERSION."; fi
 }
 
 preparar() {
@@ -74,7 +76,7 @@ preparar() {
 
     rm -f "$ZIP.sig"
     ssh-keygen -Y sign -f "$CLAVE" -n termstudy "$ZIP" || fallo "No se ha podido firmar."
-    comprobar_firma || { rm -f "$ZIP.sig"; fallo "La firma no vale con lib/firmantes: ¿es otra clave?"; }
+    comprobar_firma "$ZIP" || { rm -f "$ZIP.sig"; fallo "La firma no vale con lib/firmantes: ¿es otra clave?"; }
     git rev-parse HEAD > "$COMMIT"
     ok "$ZIP firmado. Notas: $NOTAS"
     echo "  Para publicarla como beta: tools/publicar-version.sh beta"
@@ -84,18 +86,23 @@ beta() {
     comprobar_main
     [[ -f "$ZIP" && -f "$ZIP.sig" && -f "$NOTAS" ]] || fallo "Falta prepararla: tools/publicar-version.sh preparar"
     [[ "$(cat "$COMMIT" 2>/dev/null)" == "$(git rev-parse HEAD)" ]] || fallo "main ha cambiado desde que se preparó: repite «preparar»."
-    comprobar_firma || fallo "La firma no vale: repite «preparar»."
+    comprobar_firma "$ZIP" || fallo "La firma no vale: repite «preparar»."
     gh release create "v$VERSION" "$ZIP" "$ZIP.sig" --target "$(git rev-parse HEAD)" --prerelease \
         --title "TermStudy $VERSION" --notes-file "$NOTAS"
     ok "Publicada como beta. Cuando esté probada: tools/publicar-version.sh estable $VERSION"
 }
 
 estable() {
-    local v="${1:?falta la versión}" archivos
-    archivos="$(gh release view "v$v" --json assets -q '.assets[].name')" || fallo "La $v no está publicada."
-    for a in "termstudy-$v.zip" "termstudy-$v.zip.sig"; do
-        grep -qxF "$a" <<< "$archivos" || fallo "A la $v le falta $a: ts-actualizar no la ofrecería."
-    done
+    local v="${1:?falta la versión}" bajado
+    [[ "$(gh release view "v$v" --json isDraft -q .isDraft)" == false ]] || fallo "La $v no está publicada."
+    # Lo que se comprueba es lo que hay en GitHub, no lo de este equipo.
+    bajado="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$bajado'" EXIT
+    gh release download "v$v" --dir "$bajado" --pattern "termstudy-$v.zip*" || fallo "No he podido bajar la $v."
+    [[ -f "$bajado/termstudy-$v.zip" && -f "$bajado/termstudy-$v.zip.sig" ]] \
+        || fallo "A la $v le falta el zip o su firma: ts-actualizar no la ofrecería."
+    comprobar_firma "$bajado/termstudy-$v.zip" || fallo "La firma de lo publicado en la $v no vale."
     gh release edit "v$v" --prerelease=false --latest
     ok "La $v ya es para todos."
 }
