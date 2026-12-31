@@ -95,6 +95,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Poppler opcional y una sola contraseña (con programas falsos)
         run: bash tools/pruebas/poppler-linux.sh
+      - name: ts-actualizar con un GitHub e instaladores de mentira
+        run: python3 -I tools/pruebas/actualizar.py
       - name: Instalación de prueba en un HOME vacío
         run: |
           export HOME="$(mktemp -d)"
@@ -139,6 +141,8 @@ jobs:
           test "$(cat "$T/datos/tema")" = otono
           test -e "$T/datos/tour-pendiente" && test ! -e "$T/datos/perfil-pendiente"
           test -x "$T/bin/ts-rincon-jardin"
+      - name: Actualizar (y volver atrás) con el instalador de verdad
+        run: TS_DESCARGAS="$RUNNER_TEMP/descargas" python3 -I tools/pruebas/actualizar.py --instalado "$(cat "$RUNNER_TEMP/home")"
 
   # Modo app (la app de escritorio de Claude): sin terminal; los dos plugins en
   # el ~/.claude del HOME de prueba (con el Claude Code oficial fijado, que el
@@ -182,6 +186,8 @@ jobs:
           python3 -I tools/pruebas/plugins-app.py quitados
           bash install.sh --prueba --solo mod_app </dev/null
           python3 -I tools/pruebas/plugins-app.py instalados
+      - name: Actualizar (y volver atrás) con el instalador de verdad
+        run: python3 -I tools/pruebas/actualizar.py --instalado "$(cat "$RUNNER_TEMP/home")"
       - name: Desinstalar (sin tocar ~/Estudio y con ~/.claude limpio)
         run: |
           export HOME="$(cat "$RUNNER_TEMP/home")"
@@ -211,7 +217,7 @@ jobs:
           $PY = "$TS\opt\python\python.exe"
           foreach ($f in 'opt\rio.exe','opt\zellij.exe','opt\yazi.exe','opt\mado.exe','opt\starship.exe','opt\fd.exe','opt\rg.exe',
                           'bin\ts-ventana','bin\ts-estudio','bin\ts-claude','bin\repasar','bin\ts-perfil.cmd','bin\ts-progreso.cmd',
-                          'datos\zjstatus.wasm','datos\perfil-pendiente','base\install.sh','claude\settings.json') {
+                          'datos\zjstatus.wasm','datos\perfil-pendiente','datos\perfil-instalado\perfil.toml','base\install.sh','claude\settings.json') {
             if (-not (Test-Path "$TS\$f")) { throw "falta $f" }
           }
           if (Test-Path "$TS\bin\ts-contrasena") { throw "se ha instalado un script de bash" }

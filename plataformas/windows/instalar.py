@@ -255,15 +255,54 @@ def paso_comprobar() -> None:
         aviso("Modo prueba: ni registro, ni menú Inicio, ni fuentes del sistema")
 
 
-def preparar_perfil() -> None:
+def elegir_perfil() -> Path:
+    """Sin --perfil: qué perfil toca. Si había uno a medida y no queda ni su
+    carpeta ni la copia, se para: instalar el neutro sería perderlo."""
+    guardado, copia = DATOS / "perfil-origen", DATOS / "perfil-instalado"
+    inicial = DIR / "perfiles" / "inicial"
+    origen = guardado.read_text(encoding="utf-8").strip() if guardado.is_file() else ""
+    if origen and (Path(origen) / "perfil.toml").is_file():
+        perfil = Path(origen)
+    elif (DIR / "perfil" / "perfil.toml").is_file():
+        perfil = DIR / "perfil"
+    elif (copia / "perfil.toml").is_file():
+        perfil = copia
+    elif origen and Path(origen).parts[-2:] != ("perfiles", "inicial"):
+        fallo(f"No encuentro tu perfil: estaba en {origen} y ya no está. No he cambiado nada.\n"
+              "   Si lo tienes en otra carpeta, instala con --perfil <carpeta>.\n"
+              f"   Para empezar con el neutro: --perfil \"{inicial}\"")
+    else:
+        perfil = inicial
+    # El neutro es de la base: siempre el de esta versión, no el de la anterior.
+    if re.search(r'^nombre *= *"inicial"', (perfil / "perfil.toml").read_text(encoding="utf-8"), re.M):
+        perfil = inicial
+    elif perfil == copia:
+        aviso(f"La carpeta de tu perfil ya no está ({origen}): uso la copia que guardé al instalarlo")
+    return perfil
+
+
+def guardar_perfil(perfil: Path) -> None:
+    """Al acabar bien: copia del perfil instalado, por si su carpeta desaparece."""
+    copia = DATOS / "perfil-instalado"
+    if perfil == copia.resolve():
+        return
+    nueva, vieja = DATOS / ".perfil-instalado.nueva", DATOS / ".perfil-instalado.vieja"
+    try:
+        for resto in (nueva, vieja):
+            if resto.exists():
+                shutil.rmtree(resto)
+        shutil.copytree(perfil, nueva, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        if copia.exists():
+            copia.rename(vieja)
+        nueva.rename(copia)
+        shutil.rmtree(vieja, ignore_errors=True)
+    except OSError as e:
+        aviso(f"No he podido guardar una copia de tu perfil ({e}): no borres {perfil}")
+
+
+def preparar_perfil() -> Path:
     global SRC, P
-    guardado = DATOS / "perfil-origen"
-    perfil = ARGS.perfil
-    if not perfil and guardado.is_file() and Path(guardado.read_text(encoding="utf-8").strip()).is_dir():
-        perfil = guardado.read_text(encoding="utf-8").strip()
-    if not perfil and (DIR / "perfil" / "perfil.toml").is_file():
-        perfil = str(DIR / "perfil")
-    perfil = Path(perfil or DIR / "perfiles" / "inicial").resolve()
+    perfil = Path(ARGS.perfil or elegir_perfil()).resolve()
     if not (perfil / "perfil.toml").is_file():
         fallo(f"No encuentro el perfil: falta {perfil / 'perfil.toml'}")
     paso("Preparando el perfil")
@@ -276,7 +315,9 @@ def preparar_perfil() -> None:
         if (DATOS / "perfil.env").is_file() else ""
     P = leer_env(SRC / "perfil.env")
     DATOS.mkdir(parents=True, exist_ok=True)
-    guardado.write_text(str(perfil) + "\n", encoding="utf-8")
+    # La copia no es el origen: si la carpeta de verdad vuelve, se usa esa.
+    if perfil != (DATOS / "perfil-instalado").resolve():
+        (DATOS / "perfil-origen").write_text(str(perfil) + "\n", encoding="utf-8")
     ok(f"perfil «{P['P_PERFIL_NOMBRE']}» ({perfil})")
     if anterior == "inicial" and P["P_PERFIL_NOMBRE"] != "inicial":
         ARGS.estrenar = True
@@ -286,6 +327,7 @@ def preparar_perfil() -> None:
             if elegido.is_file():
                 guardar_copia(elegido)
                 elegido.unlink()
+    return perfil
 
 
 def paso_programas() -> None:
@@ -728,7 +770,7 @@ def main() -> int:
         del os.environ[k]
     os.system("")  # activa los colores ANSI en la consola de Windows
     paso_comprobar()
-    preparar_perfil()
+    perfil = preparar_perfil()
     print("\x1b[1;33m🌱 Instalando TermStudy en Windows\x1b[0m", flush=True)
     paso_programas()
     paso_poppler()
@@ -740,6 +782,7 @@ def main() -> int:
     paso_claude_config()
     paso_mod()
     paso_lanzador()
+    guardar_perfil(perfil)
     guardar_manifiesto()
     shutil.rmtree(SRC.parent, ignore_errors=True)
     producto = P["P_ESTUDIO_PRODUCTO"]

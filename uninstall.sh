@@ -154,8 +154,9 @@ ok "$borrados archivos quitados"
 
 # Lo que se genera solo (layouts, cachés, estado, el tema elegido con 🎨)
 # no es de nadie.
-rm -rf "$TS/cache" "$TS/estado" "$TS/config" "$TS/opt" "$TS/bin" "$TS/lib"
-rm -f "$MANIFIESTO" "$DATOS/version"
+# Tampoco la base de la versión anterior ni las marcas de ts-actualizar.
+rm -rf "$TS/cache" "$TS/estado" "$TS/config" "$TS/opt" "$TS/bin" "$TS/lib" "$TS/base-anterior"
+rm -f "$MANIFIESTO" "$DATOS/version" "$DATOS"/{novedad,actualizacion}.json "$DATOS/actualizar.lock"
 rm -f "${XDG_RUNTIME_DIR:-/tmp}"/termstudy-visor.* "${XDG_RUNTIME_DIR:-/tmp}/termstudy-apuntes.sock"
 for d in "$HOME/.local/share/fonts/termstudy" "$HOME/.local/share/kio/servicemenus" "$HOME/.local/share/nautilus/scripts"; do
     rmdir "$d" 2>/dev/null || true

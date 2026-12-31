@@ -4,6 +4,22 @@ Cada versión tiene una sección **Para perfiles**: lo que conviene revisar si
 tu perfil sustituye archivos de la base o usa claves nuevas. Una versión
 mayor solo sube cuando cambia el esquema del perfil (y entonces se migra solo).
 
+## 0.6.0 (en preparación)
+
+- **Actualizar sin volver a descargar nada a mano** (Linux): `ts-actualizar`
+  mira una vez al día si hay versión nueva, sin enviar nada tuyo, y la instala
+  cuando se lo pides. Solo acepta versiones firmadas y, si algo falla, deja la
+  que tenías.
+- **Tu perfil, a salvo**: el instalador guarda una copia. Antes, si borrabas la
+  carpeta desde la que lo instalaste, la siguiente instalación ponía el perfil
+  neutro sin avisar. Ahora usa la copia y, si no la hay, se para y lo dice.
+
+### Para perfiles
+
+- La copia está en `datos/perfil-instalado`. Al actualizar se usa esa, así que
+  los cambios a medio hacer en la carpeta del perfil no se cuelan: para
+  aplicarlos, `ts-perfil instalar` o `install.sh`, como siempre.
+
 ## 0.5.1
 
 - **Los PDF se abren con tu visor de siempre**: antes se abría Okular aunque

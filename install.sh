@@ -18,10 +18,14 @@
 #                                    modelo, esfuerzo) sustituyen a los que
 #                                    hubiera; es automático al pasar del
 #                                    perfil «inicial» a uno propio
+#       bash install.sh --actualizar lo usa ts-actualizar: el perfil es el que
+#                                    está instalado (su copia), aunque el
+#                                    original tenga cambios a medio hacer
 #
 # Perfil: --perfil, si no el de la última instalación, si no ./perfil (un
-# fork) y si no perfiles/inicial (el neutro: el Estudio arranca con
-# /mi-estudio para que Claude prepare el perfil de la persona).
+# fork), si no la copia del que está instalado (datos/perfil-instalado) y si
+# no perfiles/inicial (el neutro: el Estudio arranca con /mi-estudio para que
+# Claude prepare el perfil de la persona).
 # tools/perfil.py monta con él un «escenario» (la base con el perfil encima
 # y los marcadores @…@ ya sustituidos) y todo se instala desde ahí.
 #
@@ -51,7 +55,7 @@ set -euo pipefail
 # el mismo puerto y saldría con EADDRINUSE antes de hacer nada.
 unset BUN_INSPECT BUN_INSPECT_CONNECT_TO BUN_INSPECT_NOTIFY
 
-VERSION="0.5.1"
+VERSION="0.6.0"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FECHA="$(date +%Y%m%d-%H%M%S)"
 # shellcheck source=lib/entorno.sh
@@ -69,7 +73,9 @@ ORIGINALES="$COPIAS/originales"
 MANIFIESTO="$DATOS/manifiesto.txt"
 PRUEBA=0
 ESTRENAR=0
+ACTUALIZAR=0                            # lo lanza ts-actualizar (--actualizar)
 PERFIL=""
+PERFIL_COPIA="$DATOS/perfil-instalado"  # copia del perfil de la última instalación
 TERMINAL=""                             # ghostty | rio (datos/terminal)
 SUPERFICIE=""                           # terminal | app | ambas (datos/superficie)
 SUPERFICIE_ANTERIOR=""                  # la de la instalación anterior, si la hay
@@ -239,12 +245,13 @@ paso_paquetes() {
     source "$DIR/plataformas/distro/$DISTRO.sh"
     local paquetes
     if con_terminal; then
+        # openssh: ts-actualizar comprueba con ssh-keygen la firma de cada versión.
         paquetes=("$TERMINAL" fish fastfetch glow python-textual git unzip xz pw-play
-                  desktop-file-utils libnotify fd ripgrep wl-clipboard)
+                  desktop-file-utils libnotify fd ripgrep wl-clipboard openssh)
     else
         # Solo la app de escritorio: sin terminal ni sus programas (python3 ya
         # lo pide paso_comprobar).
-        paquetes=(desktop-file-utils libnotify)
+        paquetes=(desktop-file-utils libnotify openssh)
     fi
     if [[ "${XDG_CURRENT_DESKTOP:-}" == *KDE* ]]; then
         paquetes+=(kdialog)
@@ -931,15 +938,55 @@ limpiar_obsoletos() {
 
 # ── Perfil ─────────────────────────────────────────────────────────────
 
+# Sin --perfil: qué perfil toca (deja PERFIL). Si había uno a medida y no queda
+# ni su carpeta ni la copia, se para: instalar el neutro sería perderlo.
+elegir_perfil() {
+    local origen
+    origen="$(cat "$DATOS/perfil-origen" 2>/dev/null || true)"
+    if [[ $ACTUALIZAR == 1 && -f "$PERFIL_COPIA/perfil.toml" ]]; then
+        PERFIL="$PERFIL_COPIA"
+    elif [[ -n "$origen" && -f "$origen/perfil.toml" ]]; then
+        PERFIL="$origen"
+    elif [[ -f "$DIR/perfil/perfil.toml" ]]; then
+        PERFIL="$DIR/perfil"
+    elif [[ -f "$PERFIL_COPIA/perfil.toml" ]]; then
+        PERFIL="$PERFIL_COPIA"
+    elif [[ -n "$origen" && "$origen" != */perfiles/inicial ]]; then
+        fallo "No encuentro tu perfil: estaba en $origen y ya no está. No he cambiado nada.
+   Si lo tienes en otra carpeta: bash install.sh --perfil <carpeta>
+   Para empezar con el neutro:   bash install.sh --perfil \"$DIR/perfiles/inicial\""
+    else
+        PERFIL="$DIR/perfiles/inicial"
+    fi
+    # El neutro es de la base: siempre el de esta versión, no el de la anterior.
+    if grep -Eq '^nombre *= *"inicial"' "$PERFIL/perfil.toml"; then
+        PERFIL="$DIR/perfiles/inicial"
+    elif [[ $ACTUALIZAR == 0 && "$PERFIL" == "$PERFIL_COPIA" ]]; then
+        aviso "La carpeta de tu perfil ya no está ($origen): uso la copia que guardé al instalarlo"
+    fi
+}
+
+# Al acabar bien: copia del perfil instalado, por si su carpeta desaparece (un
+# paquete descargado que se borra). Entera o nada.
+guardar_perfil() {
+    [[ "$PERFIL" -ef "$PERFIL_COPIA" ]] && return 0
+    local nueva="$DATOS/.perfil-instalado.nueva" vieja="$DATOS/.perfil-instalado.vieja"
+    rm -rf "$nueva" "$vieja"
+    mkdir -p "$nueva"
+    if ! tar -C "$PERFIL" --exclude=./.git --exclude=__pycache__ -cf - . | tar -C "$nueva" -xf -; then
+        rm -rf "$nueva"
+        aviso "No he podido guardar una copia de tu perfil: no borres $PERFIL"
+        return 0
+    fi
+    [[ -e "$PERFIL_COPIA" ]] && mv "$PERFIL_COPIA" "$vieja"
+    mv "$nueva" "$PERFIL_COPIA"
+    rm -rf "$vieja"
+}
+
 # Elige el perfil y monta el escenario: la base con el perfil encima y los
 # marcadores sustituidos (tools/perfil.py). Deja las variables P_* del perfil.
 preparar_perfil() {
-    local guardado="$DATOS/perfil-origen"
-    if [[ -z "$PERFIL" && -f "$guardado" && -d "$(cat "$guardado")" ]]; then
-        PERFIL="$(cat "$guardado")"
-    fi
-    if [[ -z "$PERFIL" && -f "$DIR/perfil/perfil.toml" ]]; then PERFIL="$DIR/perfil"; fi
-    [[ -n "$PERFIL" ]] || PERFIL="$DIR/perfiles/inicial"
+    [[ -n "$PERFIL" ]] || elegir_perfil
     [[ -f "$PERFIL/perfil.toml" ]] || fallo "No encuentro el perfil: falta $PERFIL/perfil.toml"
     PERFIL="$(cd "$PERFIL" && pwd)"
     paso "Preparando el perfil"
@@ -954,7 +1001,8 @@ preparar_perfil() {
     # shellcheck source=/dev/null
     source "$SRC/perfil.env"
     mkdir -p "$DATOS"
-    printf '%s\n' "$PERFIL" > "$guardado"
+    # La copia no es el origen: si la carpeta de verdad vuelve, se usa esa.
+    [[ "$PERFIL" -ef "$PERFIL_COPIA" ]] || printf '%s\n' "$PERFIL" > "$DATOS/perfil-origen"
     ok "perfil «$P_PERFIL_NOMBRE» ($PERFIL)"
     if [[ "$anterior" == inicial && "$P_PERFIL_NOMBRE" != inicial ]]; then ESTRENAR=1; fi
     [[ $ESTRENAR == 1 ]] && estrenar
@@ -985,6 +1033,7 @@ main() {
         case "$1" in
             --prueba) PRUEBA=1 ;;
             --estrenar) ESTRENAR=1 ;;
+            --actualizar) ACTUALIZAR=1 ;;
             --perfil) PERFIL="${2:?falta la carpeta del perfil}"; shift ;;
             --terminal) TERMINAL="${2:?falta el terminal}"; shift ;;
             --superficie) SUPERFICIE="${2:?falta la superficie}"; shift ;;
@@ -1010,6 +1059,7 @@ main() {
         printf '%s🌱 Instalando TermStudy %s%s\n' "$c_paso" "$VERSION" "$c_0"
         local p
         for p in "${PASOS[@]}"; do "paso_$p"; done
+        guardar_perfil
         limpiar_obsoletos
         # Solo cuando todo ha ido bien: si algo falla a medias, la siguiente
         # vez se parte de la superficie anterior (y se quita lo que sobre).
