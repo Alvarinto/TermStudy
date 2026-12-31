@@ -609,7 +609,8 @@ case "$*" in list-sessions*) echo "estudio [Created]" ;; *query-tab-names) echo 
         vistas == ["retoma", "1.0.0", "retoma", "retoma"], vistas)
 
     # Al acabar: nunca se reinicia solo. Se pregunta en un aviso, cuando Claude termina.
-    def tras_instalar(aviso: str, ventana: str = "1 terminal_1 claude\\n", ocupado: int = 1) -> tuple[Estudio, str]:
+    def tras_instalar(aviso: str, ventana: str = "1 terminal_1 claude\\n", ocupado: int = 1,
+                      acaba: str = "1.1.0", que: str = "instalar") -> tuple[Estudio, str]:
         """`aviso`: qué hace el ts-notificar falso con --botones; `ocupado`: cuántas veces sale ⏳."""
         e = preparado()
         (e.ts / "estado").mkdir()
@@ -635,31 +636,58 @@ echo reinicia >> "{e.ts}/orden.txt"
 """)
         for nombre in ("zellij", "ts-notificar", "ts-reiniciar"):
             (e.ts / "bin" / nombre).chmod(0o755)
-        r = e.orden("instalar", "--ofrecer-reinicio", "--aqui")
+        if que == "volver":
+            e.orden("instalar", "--aqui")
+            (e.ts / "orden.txt").unlink()
+            (e.ts / "estado/sesion-version").write_text("1.1.0\n")
+        r = e.orden(que, "--ofrecer-reinicio", "--aqui")
         orden = (e.ts / "orden.txt").read_text() if (e.ts / "orden.txt").exists() else ""
-        return e, " ".join(orden.split("\n")).strip() if r.returncode == 0 and e.version() == "1.1.0" else str(r)
+        return e, " ".join(orden.split("\n")).strip() if r.returncode == 0 and e.version() == acaba else str(r)
 
     e, orden = tras_instalar("echo 0")
     ver("al acabar espera a Claude, pregunta y, con «Reiniciar ahora», reinicia",
         orden == "ocupado pregunta reinicia", orden)
+    e, orden = tras_instalar("echo 0", ocupado=0, acaba="1.0.0", que="volver")
+    ver("… y lo mismo al volver a la anterior", orden == "pregunta reinicia", orden)
     e, orden = tras_instalar("echo 1")
     ver("… con «Luego», no", orden == "ocupado pregunta", orden)
-    e, orden = tras_instalar(":", ocupado=0)
+    e, orden = tras_instalar("sleep 1.2", ocupado=0)
     ver("… si se cierra el aviso, tampoco", orden == "pregunta", orden)
     e, orden = tras_instalar("exit 1", ocupado=0)
     ver("… sin botones en los avisos, dice que está en el Gestor",
         orden.startswith("pregunta aviso:") and "en el Gestor" in orden and "reinicia" not in orden.split(), orden)
+    e, orden = tras_instalar(":", ocupado=0)
+    ver("… ni si vuelve al momento sin preguntar", "en el Gestor" in orden and "reinicia" not in orden.split(), orden)
     e, orden = tras_instalar("echo 0", ventana="", ocupado=0)
     ver("… sin ventana abierta no pregunta: se estrena al abrir", orden == "aviso: Ya tienes la 1.1.0.", orden)
     # Claude empieza a contestar justo antes de que se pulse: se vuelve a preguntar.
-    e, orden = tras_instalar('[[ -e "$0.ya" ]] || printf x | tee "${0%/bin/*}/ocupado" | head -c 0; touch "$0.ya"; echo 0', ocupado=0)
+    e, orden = tras_instalar('[[ -e "$0.ya" ]] || printf x > "${0%/bin/*}/ocupado"; touch "$0.ya"; echo 0', ocupado=0)
     ver("… si Claude ha empezado otra cosa, no lo corta", orden == "pregunta ocupado pregunta reinicia", orden)
     # Se reinicia desde el Gestor con el aviso en pantalla: el aviso se retira solo.
+    TRAS = 'trap "echo retirado >> \\"${0%/bin/*}/orden.txt\\"; exit 0" INT; '
+    ESPERA = 'for i in {1..100}; do sleep 0.1; done; echo 0'
     e, orden = tras_instalar('trap "echo retirado >> \\"${0%/bin/*}/orden.txt\\"; exit 0" INT; '
                              'cp "${0%/bin/*}/datos/version" "${0%/bin/*}/estado/sesion-version"; '
                              'for i in {1..100}; do sleep 0.1; done; echo 0', ocupado=0)
     ver("… si se reinicia desde el Gestor, el aviso se retira", orden == "pregunta retirado", orden)
-    ver("… y mientras pregunta ya no cuenta como en marcha", e.estado()["fase"] == "hecha", e.estado())
+    # Con el aviso en pantalla: no estorba a otra actualización, y si se vuelve atrás se retira.
+    e, orden = tras_instalar(TRAS + 'T="${0%/bin/*}"; flock -n "$T/datos/actualizar.lock" echo libre >> "$T/orden.txt"; '
+                             'echo 1.0.0 > "$T/datos/version"; ' + ESPERA, ocupado=0, acaba="1.0.0")
+    ver("… mientras pregunta no estorba, y si cambia la versión el aviso se retira", orden == "pregunta libre retirado", orden)
+    e = preparado()
+    (e.ts / "bin/zellij").write_text("#!/usr/bin/env bash\ncase \"$*\" in list-sessions*) echo 'estudio [Created]' ;;\n"
+                                     "*query-tab-names) echo General ;; *list-clients) printf 'C\\n1 x y\\n' ;; esac\n")
+    (e.ts / "bin/zellij").chmod(0o755)
+    (e.ts / "bin/ts-notificar").write_text(f'#!/usr/bin/env bash\necho $$ > "{e.ts}/pid"\ntrap "" INT\n{ESPERA}\n')
+    p = e.lanzar("instalar", "--ofrecer-reinicio", "--aqui")
+    limite = time.monotonic() + 15
+    while time.monotonic() < limite and not (e.ts / "pid").exists():
+        time.sleep(0.05)
+    time.sleep(0.2)
+    p.terminate()
+    p.communicate()
+    pid = (e.ts / "pid").read_text().strip()
+    ver("… y si se corta, no queda ningún aviso detrás", not Path(f"/proc/{pid}").exists(), pid)
 
 
 NOTAS = """
