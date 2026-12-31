@@ -2,3 +2,4 @@
 # «allowed_signers» de ssh-keygen). ts-actualizar solo instala lo firmado con
 # una de ellas; sin ninguna, no instala nada. Para cambiar de clave, la nueva
 # llega en una versión firmada con la anterior.
+termstudy namespaces="termstudy" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAyRSCclvdGnxqnSsij85jAPSgkW+RHF/AZk2zJwKdQ
