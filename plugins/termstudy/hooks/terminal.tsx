@@ -8,6 +8,7 @@
 import { atom, read, update } from 'claude-code'
 import type { On, RenderElement, RenderInput, ToolCallResult } from 'claude-code'
 
+import { botonSola, filaActualizacion, latirActualizacion } from './actualizar'
 import {
   abrirPanel, adjuntar, ajustarTiempo, cargarBotones, comillas, CONFIRMAR_MS, cwdSegura, DATO_CADA_MS,
   ejecutar, empezar, entorno, ESPERA_MAX_MS, leerReloj, MIN, mmss, nombreModelo, otroDato, PANEL, pausar,
@@ -232,9 +233,11 @@ export async function empezarTerminal($: Motor) {
   // Un latido por segundo: pomodoro compartido, cola de archivos, reloj,
   // indicador de la pestaña y dato que rota.
   let latidos = 0
+  latirActualizacion($, 0)
   $.clock.every(1000, () => {
     void (async () => {
       latidos += 1
+      latirActualizacion($, latidos)
       await sincronizar($)
       const t = await $.clock.now()
       const p = await read($, pomodoro)
@@ -328,6 +331,7 @@ export async function gestorTerminal($: Motor, e: RenderInput<'Pane'>): Promise<
           <Button key="tema" plain label="🎨" onPress={() => abrirTemas($)} />
         </Box>
         {examen !== '' && <Text color="success" wrap="truncate-end">{examen}</Text>}
+        {await filaActualizacion($, e)}
       </Box>
 
       <Box flexDirection="column">
@@ -368,6 +372,7 @@ export async function gestorTerminal($: Motor, e: RenderInput<'Pane'>): Promise<
           {mas && (
             <Button key="skills-ajustes" plain label="🔧 Botones" onPress={() => abrirBotones($)} />
           )}
+          {mas && await botonSola($, e)}
         </Box>
       </Box>
 

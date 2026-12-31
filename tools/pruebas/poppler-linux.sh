@@ -74,6 +74,14 @@ caso "Arch: solo Poppler y se cancela"          arch   ""          0     1     n
 caso "Arch: ya se canceló, no vuelve a pedirla" arch   ""          0     0     si     0    0     si    "ya estaba todo"
 caso "Arch: se canceló, pero faltan otros"      arch   "fish"      0     0     si     0    1     no    "poppler"
 caso "Arch: faltan otros y se cancela (corta)"  arch   "fish"      0     1     no     1    1     no    "Hace falta la contraseña"
+# --faltan (ts-actualizar, antes de instalar sola): 10 si haría falta la contraseña, y sin tocar nada.
+SOLO_FALTAN=1
+caso "--faltan: falta un programa"              arch   "fish"      0     0     no     10   0     no    ""
+caso "--faltan: solo faltaría Poppler"          fedora ""          0     0     no     0    0     no    ""
+SOLO_FALTAN=0
+export TS_SIN_CONTRASENA=1
+caso "Instalándose sola, Poppler no la pide"    arch   ""          0     0     no     0    0     no    "ya estaba todo"
+unset TS_SIN_CONTRASENA
 ln -s "$(readlink "$TS_FALSOS/sudo")" "$TS_FALSOS/pdftoppm"; hash -r
 caso "Arch: ya hay pdftoppm"                    arch   ""          0     0     no     0    0     no    "ya estaba todo"
 exit "$mal"

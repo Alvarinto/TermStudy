@@ -21,6 +21,8 @@
 #       bash install.sh --actualizar lo usa ts-actualizar: el perfil es el que
 #                                    está instalado (su copia), aunque el
 #                                    original tenga cambios a medio hacer
+#       bash install.sh --faltan     no instala nada: termina con 10 si haría
+#                                    falta la contraseña para algún programa
 #
 # Perfil: --perfil, si no el de la última instalación, si no ./perfil (un
 # fork), si no la copia del que está instalado (datos/perfil-instalado) y si
@@ -74,6 +76,7 @@ MANIFIESTO="$DATOS/manifiesto.txt"
 PRUEBA=0
 ESTRENAR=0
 ACTUALIZAR=0                            # lo lanza ts-actualizar (--actualizar)
+SOLO_FALTAN=0                           # --faltan
 PERFIL=""
 PERFIL_COPIA="$DATOS/perfil-instalado"  # copia del perfil de la última instalación
 TERMINAL=""                             # ghostty | rio (datos/terminal)
@@ -278,6 +281,10 @@ paso_paquetes() {
     # puede rehacer el Estudio sin pedirla).
     local faltan=() opcional=()
     mapfile -t faltan < <(distro_faltan "${paquetes[@]}")
+    if [[ $SOLO_FALTAN == 1 ]]; then
+        [[ ${#faltan[@]} -eq 0 ]] || exit 10
+        return 0
+    fi
     # Poppler (pdftoppm) ayuda pero no es imprescindible: va aparte, para que
     # su fallo no arrastre a los demás. Si lo pide el perfil, ya va en la lista.
     if ! command -v pdftoppm >/dev/null 2>&1 && [[ " ${faltan[*]} " != *" poppler "* ]]; then
@@ -289,6 +296,8 @@ paso_paquetes() {
             opcional=()
         fi
     fi
+    # Una actualización que se instala sola no abre ventanitas.
+    if [[ -n "${TS_SIN_CONTRASENA:-}" ]]; then opcional=(); fi
     if [[ ${#faltan[@]} -eq 0 && ${#opcional[@]} -eq 0 ]]; then
         ok "programas de $DISTRO_NOMBRE: ya estaba todo"
         return 0
@@ -1088,6 +1097,7 @@ main() {
             --prueba) PRUEBA=1 ;;
             --estrenar) ESTRENAR=1 ;;
             --actualizar) ACTUALIZAR=1 ;;
+            --faltan) SOLO_FALTAN=1 ;;
             --perfil) PERFIL="${2:?falta la carpeta del perfil}"; shift ;;
             --terminal) TERMINAL="${2:?falta el terminal}"; shift ;;
             --superficie) SUPERFICIE="${2:?falta la superficie}"; shift ;;
@@ -1106,6 +1116,10 @@ main() {
     fi
     preparar_perfil
     trap 'rm -rf "$TOCADOS" "$(dirname "$SRC")"' EXIT
+    if [[ $SOLO_FALTAN == 1 ]]; then
+        paso_paquetes
+        return 0
+    fi
     if [[ -n "$solo" ]]; then
         # Repetir un paso no cambia la superficie guardada.
         "paso_$solo"

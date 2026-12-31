@@ -8,6 +8,15 @@ source "$HOME/.local/share/termstudy/lib/entorno.sh"
 mkdir -p "$HOME/Estudio"
 cd "$HOME/Estudio"
 
+# Una actualización en marcha, o la pendiente si se eligió que se instale sola.
+# Si cambia la versión, se sigue con el ts-estudio nuevo.
+version="$(cat "$TS/datos/version" 2>/dev/null)"
+ts-actualizar al-abrir || true
+if [[ "$(cat "$TS/datos/version" 2>/dev/null)" != "$version" && -z "${TS_YA_ACTUALIZADO:-}" ]]; then
+    TS_YA_ACTUALIZADO=1 exec "$TS/bin/ts-estudio"
+fi
+unset TS_YA_ACTUALIZADO
+
 SESION="estudio"
 estado="$(zellij list-sessions --no-formatting 2>/dev/null | grep -E "^$SESION( |$)" || true)"
 

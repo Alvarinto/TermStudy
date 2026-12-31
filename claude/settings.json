@@ -52,7 +52,9 @@
       "Bash(ts-sistema:*)",
       "Bash(ts-tema:*)",
       "Bash(ts-progreso:*)",
-      "Bash(ts-video:*)"
+      "Bash(ts-video:*)",
+      "Bash(ts-actualizar estado)",
+      "Bash(ts-actualizar mirar:*)"
     ],
     "deny": [
       "Bash(rm:*)",

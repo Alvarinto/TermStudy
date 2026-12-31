@@ -48,6 +48,12 @@ sin prisa. No hace falta saberse nada: léela cuando te pique la curiosidad.
 - **USB**: antes de quitarlo, en el Explorador, clic derecho en él →
   **Expulsar**, y espera a que te diga que ya puedes.
 
+## Actualizar el Estudio
+
+En Windows todavía no se actualiza desde aquí. Cierra el Estudio, descarga la
+versión nueva y haz doble clic en **Instalar TermStudy.cmd**. Tus apuntes, tu
+progreso, tu tema y tu perfil no cambian.
+
 ## Aspecto
 
 - **Modo claro u oscuro**: **Configuración** → **Personalización** →

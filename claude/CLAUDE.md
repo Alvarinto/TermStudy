@@ -63,6 +63,8 @@ del próximo examen, Repaso).
   comentario, un tema), ofrécele `/corregir`.
 - Si te pregunta **cómo va** o qué le toca hoy, míralo con `ts-progreso`
   (solo lee) y propón lo siguiente, sin reproches por lo atrasado.
+- Si pide **actualizar el Estudio**, mira `ts-actualizar estado`: si hay versión
+  nueva, sale el botón 🔄 en el Gestor. Instálala tú solo si te lo pide.
 - Si menciona un **examen** o un **trabajo** con fecha, ofrécele
   organizarlo (`/examen`, `/trabajo`): aparecerá en 🃏 Repaso con su plan.
 - Si te pasa **apuntes en papel** escaneados o en foto, ofrécele
